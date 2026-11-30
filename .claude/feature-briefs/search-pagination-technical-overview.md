@@ -3,8 +3,9 @@
 Implementation document for duck-poacher (`src/`). It states the requirements and maps each of them to the concrete
 file/class/method that satisfies or must change it. Everything needed to implement is in this file.
 
-> **Status, re-assessed 2026-11-13.** Branch `feature/pagination` points at `develop` (`6d0b74d`, "Merge branch
-> 'feature/image-token-reuse' into develop"); nothing is committed for this feature yet. The token-reuse work
+> **Status, re-assessed 2026-11-30.** Branch `feature/search-pagination` is `develop` (`6d0b74d`, "Merge branch
+> 'feature/image-token-reuse' into develop") plus `62a212d` ("Add task specs"); no code is committed for this feature
+> yet. Open questions resolved with the user on 2026-11-30 (§10). The token-reuse work
 > (`ImageSearchSession`, `DuckDuckGo.createImageSearchSession`) is merged to `develop` but **not** to `main` (`main` is
 > at `bd310bb`, release 0.8.2). This feature builds on it; `develop` is the base, and the two ship together.
 > Baseline caveat: the two header-order specs in `test/image/ImageSearchClient.test.ts`
@@ -85,8 +86,8 @@ live check on 2026-11-13.
 |---|---|---|
 | First page | New entry points return the first page as a page object | `DuckDuckGo.imageSearchPage`, `DuckDuckGo.webSearchPage`, `ImageSearchSession.searchPage` [NEW] |
 | Page content | Each page's results in DDG's order, parsed exactly as page 1 is parsed today. The web `n` entry is never a result | `ImageSearchParser.parse`, `WebSearchParser.parse` [MODIFY] |
-| Same search on every page | All pages use page 1's query, filters and safe search level; changing them means a new search | image: `next` carries `q`/`f`/`p`/`l`, and the page re-sends a frozen copy of page 1's options for the cookie; web: signed `n` URL |
-| End of results | `hasNextPage` answers without a request. No `next` (image) / no `n` (web) means no further page. An empty page is returned as an empty page | `ImageSearchPage.hasNextPage`, `WebSearchPage.hasNextPage` [NEW] |
+| Same search on every page | All pages use page 1's query, filters and safe search level; changing them means a new search | image: `next` carries `q`/`f`/`p`/`l` (`p` for `Off` to be verified, §10), and the page re-sends a private copy of page 1's options for the cookie; web: signed `n` URL |
+| End of results | `hasNextPage` answers without a request. No `next` (image) / no `n` (web) means no further page. An empty page is returned as an empty page and does not by itself end paging; the README loop example also stops on an empty page (§8.8) | `ImageSearchPage.hasNextPage`, `WebSearchPage.hasNextPage` [NEW] |
 | Next page | `fetchNextPage()` is one awaited call, one HTTP request, no token request: image reuses page 1's vqd, web follows `n` | `ImageSearchPage.fetchNextPage`, `WebSearchPage.fetchNextPage` [NEW] |
 | No next page | `fetchNextPage()` on a page with `hasNextPage === false` rejects with `Error('DuckDuckGo offers no further page for this search.')` and makes no request | same |
 | Failure | Same errors as page 1: `BotChallengeError` for an `i.js` challenge body or HTTP 403; `Error('Unable to read results from DuckDuckGo response.')` for an unreadable `d.js` body; `HttpError` for other statuses; network rejections. The page object is not changed, so calling `fetchNextPage()` again repeats the same request | page objects are immutable |
@@ -130,7 +131,8 @@ live check on 2026-11-13.
   (retry by calling again), "earlier pages stay valid" and concurrency behaviour.
 - **`SearchResponse<TResult>`.** Internal immutable value object (`src/common/SearchResponse.ts`): `results: TResult[]`
   and `nextUrl: string | undefined`. Parsers return it with DDG's raw relative `next`/`n`; clients return it with
-  `nextUrl` resolved to the **absolute, ready-to-fetch** URL. Not exported from the barrel.
+  `nextUrl` resolved to the **absolute, ready-to-fetch** URL. Not exported from the barrel. One type serves both
+  layers; the JSDoc on `nextUrl` states both meanings (C1), so a page is only ever built from a client's response.
 - **Next URL resolution.** Both relative forms resolve against the URL of the request they answer:
   `new URL(next, pageUrl)`. For `i.js` (`next` = `i.js?…`, page URL `https://duckduckgo.com/i.js?…`) this yields
   `https://duckduckgo.com/i.js?…`; for `d.js` (`n` = `/d.js?…`, page URL `https://links.duckduckgo.com/d.js?…`) it
@@ -141,7 +143,7 @@ live check on 2026-11-13.
   as `+`, `,`/`:` percent-encoded) and DDG accepts it.
 - **Web next URL is never re-serialised.** Use `new URL(n, pageUrl).href` only. Never touch `searchParams` of a `d.js`
   URL: re-encoding could alter the signed query and invalidate `dp`.
-- **Image options are frozen per search.** The page stores a shallow copy (`{ ...options }`) of page 1's
+- **Image options are fixed per search.** The page stores a private shallow copy (`{ ...options }`) of page 1's
   `DdgImageSearchOptions` and passes it to every page request, so `DdgHttpClient.get` sends the same safe search
   cookie. Filters and `p` travel inside `next`; the options are needed for the cookie only.
 - **`WebSearchClient.webSearch`'s `query` parameter is unused today** (the scraped URL encodes the query). It is
@@ -156,7 +158,7 @@ live check on 2026-11-13.
 DuckDuckGo.imageSearchPage(query, options?)                                 [NEW]  src/DuckDuckGo.ts
   → createImageSearchSession(query)                                         [REUSE] (token request)
   → ImageSearchSession.searchPage(options?)                                 [NEW]  src/image/ImageSearchSession.ts
-      searchOptions = { ...(options ?? {}) }
+      searchOptions = { ...options }
       → ImageSearchClient.imageSearch(query, token, searchOptions)          [MODIFY] returns SearchResponse
           url = createSearchUrl(query, token, searchOptions)                [REUSE]
           → fetchPage(url, token, searchOptions)                            [NEW public]
@@ -230,12 +232,12 @@ WebSearchPage.fetchNextPage()                                               [NEW
 
 | # | File | Content (mirror which existing thing) |
 |---|---|---|
-| C1 | `src/common/SearchResponse.ts` | Generic value object `SearchResponse<TResult>` with `public readonly results: TResult[]`, `public readonly nextUrl: string \| undefined`. Mirror `WebSearchResult` (constructor parameter properties, JSDoc per property) |
+| C1 | `src/common/SearchResponse.ts` | Generic value object `SearchResponse<TResult>` with `public readonly results: TResult[]`, `public readonly nextUrl: string \| undefined`. Mirror `WebSearchResult` (constructor parameter properties, JSDoc per property). `nextUrl` JSDoc: "URL of the next page, or `undefined` when there is none. From a parser: as DDG sent it (relative). From a client: absolute, ready to fetch." |
 | C2 | `src/image/ImageSearchPage.ts` | Page object, mirror `ImageSearchSession` (constructor-injected `ImageSearchClient`, private token). Spec §7.3 |
 | C3 | `src/web/WebSearchPage.ts` | Page object, same shape as C2 for web. Spec §7.5 |
 | C4 | `test/common/SearchResponse.test.ts` | Value object spec, mirror `test/image/ImageSearchResult.test.ts` |
 | C5 | `test/image/ImageSearchPage.test.ts` | Offline spec with a recording `DdgHttpClient` double, mirror `test/image/ImageSearchSession.test.ts`. §11 |
-| C6 | `test/web/WebSearchPage.test.ts` | Offline spec with a recording `DdgHttpClient` double answering `d.js` bodies. §11 |
+| C6 | `test/web/WebSearchPage.test.ts` | Offline spec with a recording `DdgHttpClient` double answering `d.js` bodies. `DuckDuckGo` cannot take an injected HTTP client, so the spec builds the first page itself: `client.webSearch(url)`, then `new WebSearchPage(client, response.results, response.nextUrl)`. §11 |
 
 ## 6. Files to MODIFY
 
@@ -251,10 +253,10 @@ WebSearchPage.fetchNextPage()                                               [NEW
 | M8 | `test/image/ImageSearchParser.test.ts` | Existing assertions read `.results`; add `next` cases. §11 |
 | M9 | `test/web/WebSearchParser.test.ts` | Existing assertions read `.results`; assert `nextUrl` from the existing trailing `n` fixture; add a no-`n` case. §11 |
 | M10 | `test/image/ImageSearchSession.test.ts` | Existing specs keep passing; add `searchPage` specs. §11 |
-| M11 | `test/image/ImageSearchClient.live.test.ts` | The three `client.imageSearch(...)` calls in `describe('imageSearch')` assign to `ImageSearchResult[]`; read `.results` of the returned `SearchResponse` |
+| M11 | `test/image/ImageSearchClient.live.test.ts` | The three `client.imageSearch(...)` calls in `describe('imageSearch')` assign to `ImageSearchResult[]`; read `.results` of the returned `SearchResponse`. In the safe search loop, also assert that `nextUrl`'s `p` equals the level's `i.js` value (`-1` for `Off`, `1` otherwise); §10 |
 | M12 | `test/web/WebSearchClient.live.test.ts` | `client.webSearch(TEST_QUERY, token)` → `client.webSearch(token)`; assertions read `.results` |
 | M13 | `test/DuckDuckGo.live.test.ts` | Add live paging specs. §11 |
-| M14 | `README.md` | New "Pagination" subsection under "Usage" (after "Image Search Session"): `imageSearchPage`, `webSearchPage`, `session.searchPage`, `hasNextPage` / `fetchNextPage` loop, failure/retry, bot-block warning; mention paging in "Bot Challenges and Blocking" |
+| M14 | `README.md` | New "Pagination" subsection under "Usage" (after "Image Search Session"): `imageSearchPage`, `webSearchPage`, `session.searchPage`, `hasNextPage` / `fetchNextPage` loop that also stops on an empty page (§8.8), failure/retry, bot-block warning; mention paging in "Bot Challenges and Blocking" |
 
 ## 7. Detailed change specs
 
@@ -336,8 +338,13 @@ public async fetchPage(
 ): Promise<SearchResponse<ImageSearchResult>> {
 	const responseText: string = await this.fetchResults(url, options);
 	const response: SearchResponse<ImageSearchResult> = this._parser.parse(responseText);
+	const nextUrl: string | undefined = this.createNextPageUrl(
+		response.nextUrl,
+		url,
+		token
+	);
 
-	return new SearchResponse(response.results, this.createNextPageUrl(response.nextUrl, url, token));
+	return new SearchResponse(response.results, nextUrl);
 }
 
 // DDG's `next` is relative to the i.js URL and omits the vqd; the browser appends the same vqd to every page.
@@ -422,7 +429,7 @@ export default class ImageSearchPage {
  * @throws same as `search`.
  */
 public async searchPage(options?: DdgImageSearchOptions): Promise<ImageSearchPage> {
-	const searchOptions: DdgImageSearchOptions = { ...options };   // frozen copy; caller mutations don't leak in
+	const searchOptions: DdgImageSearchOptions = { ...options };   // private copy; caller mutations don't leak in
 	const response: SearchResponse<ImageSearchResult> = await this._client.imageSearch(
 		this.query,
 		this._token,
@@ -535,7 +542,10 @@ pages further. Add `ImageSearchPage` and `WebSearchPage` imports as `import type
 7. **Next-URL resolution in the clients, raw extraction in the parsers.** Parsers stay pure body→data translators;
    URL knowledge (vqd, base URL) stays in the clients that already own URL construction.
 8. **Calling `fetchNextPage` without a next page rejects** with a plain `Error`; it is a caller error that
-   `hasNextPage` lets callers avoid. An empty last page from DDG is returned as a normal (empty) page.
+   `hasNextPage` lets callers avoid. An empty page from DDG is returned as a normal (empty) page; `hasNextPage`
+   follows DDG's `next`/`n` only and ignores `results.length`. Because DDG might keep sending `next` on empty pages,
+   the README loop example also breaks on an empty page, so a naive loop cannot spin into a bot block. Revisit (make
+   an empty page end paging) only if the last-page VERIFY in §10 shows empty pages carrying `next`.
 9. **`WebSearchClient.webSearch` loses its unused `query` parameter.** Internal class; touches two live-test calls.
 
 Risks (accepted, outside the package's control): vqd rotation mid-paging may fail image page requests with an
@@ -561,9 +571,16 @@ sooner. All surface as the existing errors; JSDoc and README tell callers.
 All technical; none needs a product decision. None blocks the design: each is absorbed by following DDG's URLs and by
 "no `next`/`n` ⇒ no further page".
 
+Decisions taken with the user on 2026-11-30: verify `p` in `next` and fix only on failure; keep DDG's signal as the
+end of paging with a README guard (§8.8); one `SearchResponse` type with both meanings documented (C1).
+
+- **VERIFY (technical): `p` in `next` for every safe search level.** Only `p=1` (Moderate) has been observed in
+  `next`. If DDG does not echo `p=-1` for `Off`, page 2 would send URL `p=1` with cookie `p=-2`. Checked by the
+  M11 live assertion. Design: follow `next` as is. **Only if the assertion fails**, `createNextPageUrl` also sets
+  `p` from `new GlobalSearchOptions(options).safeSearchParam` (it then needs `options` as a fourth parameter).
 - **VERIFY (technical): last-page marker.** Is `next` absent, `null` or `''` on the last `i.js` page, and is `n`
-  absent on the last `d.js` page? The parsers treat all three as "no further page". Check with a query with few
-  results, in a browser or via the new live spec.
+  absent on the last `d.js` page? The parsers treat all three as "no further page". Also record whether an empty
+  `i.js` page still carries `next` (§8.8). Check with a query with few results, in a browser or via the new live spec.
 - **VERIFY (technical): `d.js` page 2 via `new URL(n, searchUrl).href`.** Confirm the resolved URL returns results
   (signature intact, host `links.duckduckgo.com`). Covered by the new live spec in §11.
 - **VERIFY (technical): `i.js` page 2 with `searchParams` re-encoding.** Confirm DDG accepts the re-serialised `next`
@@ -609,6 +626,9 @@ trigger a block. Follow `testing.md` conventions: `describe` per class and membe
 - `webSearchPage(TEST_QUERY)` → non-empty results, `hasNextPage` true; `fetchNextPage()` → non-empty results with
   titles and valid URLs.
 - `WebSearchClient.live.test.ts` and `ImageSearchClient.live.test.ts`: adapt to the `SearchResponse` return.
+- `ImageSearchClient.live.test.ts`, existing safe search loop: assert `new URL(response.nextUrl).searchParams.get('p')`
+  is `-1` for `Off` and `1` for `Moderate`/`Strict` (VERIFY in §10). No extra request: the loop already runs one
+  `i.js` request per level.
 
 **Manual:** page a `Strict` image search twice and confirm the second page's request carries the `p=1` cookie (log
 in a scratch script); page a few-results query to the end to observe the last-page marker.
