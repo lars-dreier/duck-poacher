@@ -1,5 +1,6 @@
 import DdgHttpClient from './common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from './common/DdgSearchOptions.ts';
+import type SearchResponse from './common/SearchResponse.ts';
 import type { DdgImageSearchOptions } from './image/DdgImageSearchOptions.ts';
 import ImageSearchClient from './image/ImageSearchClient.ts';
 import ImageSearchParser from './image/ImageSearchParser.ts';
@@ -80,6 +81,8 @@ export default class DuckDuckGo {
 	public async webSearch(query: string, options?: DdgSearchOptions): Promise<WebSearchResult[]> {
 		const searchUrl: string = await this._webSearch.generateToken(query, options);
 
-		return this._webSearch.webSearch(searchUrl);
+		const response: SearchResponse<WebSearchResult> = await this._webSearch.webSearch(searchUrl);
+
+		return response.results;
 	}
 }

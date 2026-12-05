@@ -63,7 +63,7 @@ describe('WebSearchClient', () => {
 			const token: string = await client.generateToken(TEST_QUERY);
 
 			// When a web search is performed
-			const results: WebSearchResult[] = await client.webSearch(token);
+			const results: WebSearchResult[] = (await client.webSearch(token)).results;
 
 			// Then it returns a non-empty list, each with a title and a valid URL
 			assert.ok(results.length > 0, 'results should not be empty');

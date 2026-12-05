@@ -1,12 +1,14 @@
 import type * as http from 'node:http';
 import type DdgHttpClient from '../common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from '../common/DdgSearchOptions.ts';
+import SearchResponse from '../common/SearchResponse.ts';
 import type WebSearchParser from './WebSearchParser.ts';
 import type WebSearchResult from './WebSearchResult.ts';
 
 /**
  * Talks to DuckDuckGo's web endpoint: scrapes the signed `links.duckduckgo.com/d.js` URL from the search page, then
  * fetches it with browser-like script headers. The safe search level is fixed into that URL when it is scraped.
+ * Further pages follow the signed `n` URL each response carries.
  */
 export default class WebSearchClient {
 	private static readonly TOKEN_HEADERS: http.OutgoingHttpHeaders = {
@@ -66,9 +68,14 @@ export default class WebSearchClient {
 	}
 
 	// No cookie here: the level is already in the signed URL, and the browser sends none to links.duckduckgo.com.
-	public async webSearch(searchUrl: string): Promise<WebSearchResult[]> {
+	// DDG's `n` is relative and signed; resolve it against the fetched URL and never re-encode its query.
+	public async webSearch(searchUrl: string): Promise<SearchResponse<WebSearchResult>> {
 		const responseText: string = await this._httpClient.get(searchUrl, WebSearchClient.SEARCH_HEADERS);
+		const response: SearchResponse<WebSearchResult> = this._parser.parse(responseText);
+		const nextUrl: string | undefined = response.nextUrl == null
+			? undefined
+			: new URL(response.nextUrl, searchUrl).href;
 
-		return this._parser.parse(responseText);
+		return new SearchResponse(response.results, nextUrl);
 	}
 }
