@@ -4,14 +4,16 @@ import BotChallengeError from '../common/BotChallengeError.ts';
 import type DdgHttpClient from '../common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from '../common/DdgSearchOptions.ts';
 import GlobalSearchOptions from '../common/GlobalSearchOptions.ts';
+import SearchResponse from '../common/SearchResponse.ts';
 import type { DdgImageSearchOptions } from './DdgImageSearchOptions.ts';
 import type ImageSearchParser from './ImageSearchParser.ts';
 import type ImageSearchResult from './ImageSearchResult.ts';
 
 /**
  * Talks to DuckDuckGo's image endpoint: scrapes a per-query `vqd` token from the search page, then fetches `i.js`
- * with the token, the positional `f` filter string and the safe search level. A 403 from `i.js` is DDG blocking the
- * client, so it is reported as a `BotChallengeError` like a `challenge` body.
+ * with the token, the positional `f` filter string and the safe search level. Further pages follow DDG's `next` URL
+ * with the same vqd. A 403 from `i.js` is DDG blocking the client, so it is reported as a `BotChallengeError` like a
+ * `challenge` body.
  */
 export default class ImageSearchClient {
 	// Order is important
@@ -94,16 +96,37 @@ export default class ImageSearchClient {
 		query: string,
 		token: string,
 		options?: DdgImageSearchOptions,
-	): Promise<ImageSearchResult[]> {
+	): Promise<SearchResponse<ImageSearchResult>> {
 		const searchOptions: DdgImageSearchOptions = options ?? {};
 		const url: string = this.createSearchUrl(
 			query,
 			token,
 			searchOptions
 		);
-		const responseText: string = await this.fetchResults(url, searchOptions);
 
-		return this._parser.parse(responseText);
+		return this.fetchPage(
+			url,
+			token,
+			searchOptions
+		);
+	}
+
+	// Fetches one i.js page. `options` must be the ones of the search's first page: they set the safe search cookie,
+	// which DDG does not carry in `next`.
+	public async fetchPage(
+		url: string,
+		token: string,
+		options: DdgImageSearchOptions,
+	): Promise<SearchResponse<ImageSearchResult>> {
+		const responseText: string = await this.fetchResults(url, options);
+		const response: SearchResponse<ImageSearchResult> = this._parser.parse(responseText);
+		const nextUrl: string | undefined = this.createNextPageUrl(
+			response.nextUrl,
+			url,
+			token
+		);
+
+		return new SearchResponse(response.results, nextUrl);
 	}
 
 	// DDG blocks i.js either with a `challenge` body or with a plain-text 403; callers get the same error for both.
@@ -135,6 +158,18 @@ export default class ImageSearchClient {
 		params.append('p', new GlobalSearchOptions(options).safeSearchParam);
 
 		return `https://duckduckgo.com/i.js?${params.toString()}`;
+	}
+
+	// DDG's `next` is relative to the i.js URL and omits the vqd; the browser appends the same vqd to every page.
+	private createNextPageUrl(next: string | undefined, pageUrl: string, token: string): string | undefined {
+		if (next == null) {
+			return undefined;
+		}
+
+		const url = new URL(next, pageUrl);
+		url.searchParams.set('vqd', token);
+
+		return url.toString();
 	}
 
 	private createImageSearchOptionsHeader(options: DdgImageSearchOptions): string {

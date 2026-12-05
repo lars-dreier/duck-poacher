@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import BotChallengeError from '../../src/common/BotChallengeError.ts';
+import type SearchResponse from '../../src/common/SearchResponse.ts';
 import ImageSearchParser from '../../src/image/ImageSearchParser.ts';
 import type ImageSearchResult from '../../src/image/ImageSearchResult.ts';
 
@@ -17,7 +18,7 @@ describe('ImageSearchParser', () => {
 			});
 
 			// When the response is parsed
-			const results: ImageSearchResult[] = parser.parse(responseText);
+			const results: ImageSearchResult[] = parser.parse(responseText).results;
 
 			// Then each result keeps DDG's image→imageUrl and thumbnail→thumbnailUrl mapping
 			assert.equal(results.length, 2);
@@ -33,10 +34,47 @@ describe('ImageSearchParser', () => {
 			const responseText: string = JSON.stringify({ results: [] });
 
 			// When the response is parsed
-			const results: ImageSearchResult[] = parser.parse(responseText);
+			const results: ImageSearchResult[] = parser.parse(responseText).results;
 
 			// Then the parsed list is empty
 			assert.equal(results.length, 0);
+		});
+
+		it("returns DDG's relative next-page URL verbatim", () => {
+			// Given a raw DDG response with a next-page URL
+			const parser = new ImageSearchParser();
+			const next: string = 'i.js?q=mountain%20landscape&o=json&p=1&s=100&u=bing&f=,,,,,&l=us-en';
+			const responseText: string = JSON.stringify({ results: [], next });
+
+			// When the response is parsed
+			const response: SearchResponse<ImageSearchResult> = parser.parse(responseText);
+
+			// Then the next-page URL is returned as DDG sent it
+			assert.equal(response.nextUrl, next);
+		});
+
+		it('returns no next-page URL when DDG sends none', () => {
+			// Given a raw DDG response without a next-page URL
+			const parser = new ImageSearchParser();
+			const responseText: string = JSON.stringify({ results: [] });
+
+			// When the response is parsed
+			const response: SearchResponse<ImageSearchResult> = parser.parse(responseText);
+
+			// Then there is no next-page URL
+			assert.equal(response.nextUrl, undefined);
+		});
+
+		it('returns no next-page URL when DDG sends an empty one', () => {
+			// Given a raw DDG response with an empty next-page URL
+			const parser = new ImageSearchParser();
+			const responseText: string = JSON.stringify({ results: [], next: '' });
+
+			// When the response is parsed
+			const response: SearchResponse<ImageSearchResult> = parser.parse(responseText);
+
+			// Then there is no next-page URL
+			assert.equal(response.nextUrl, undefined);
 		});
 
 		it("throws BotChallengeError with DDG's reason when DDG answers with a challenge", () => {

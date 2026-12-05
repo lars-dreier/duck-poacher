@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import DdgHttpClient from '../../src/common/DdgHttpClient.ts';
+import type SearchResponse from '../../src/common/SearchResponse.ts';
 import ImageSearchClient from '../../src/image/ImageSearchClient.ts';
 import ImageSearchParser from '../../src/image/ImageSearchParser.ts';
 import type ImageSearchResult from '../../src/image/ImageSearchResult.ts';
@@ -28,7 +29,7 @@ describe('ImageSearchClient', () => {
 			const token: string = await client.generateToken(TEST_QUERY);
 
 			// When an image search is performed
-			const results: ImageSearchResult[] = await client.imageSearch(TEST_QUERY, token);
+			const results: ImageSearchResult[] = (await client.imageSearch(TEST_QUERY, token)).results;
 
 			// Then it returns a non-empty list, each with valid thumbnail and image URLs
 			assert.ok(results.length > 0, 'results should not be empty');
@@ -44,10 +45,10 @@ describe('ImageSearchClient', () => {
 			const token: string = await client.generateToken(TEST_QUERY);
 
 			// When searching with size and layout constraints
-			const results: ImageSearchResult[] = await client.imageSearch(TEST_QUERY, token, {
+			const results: ImageSearchResult[] = (await client.imageSearch(TEST_QUERY, token, {
 				size: 'Large',
 				layout: 'Square'
-			});
+			})).results;
 
 			// Then a parsed result list is still returned
 			assert.ok(Array.isArray(results));
@@ -60,10 +61,15 @@ describe('ImageSearchClient', () => {
 				const token: string = await client.generateToken(TEST_QUERY, { safeSearch });
 
 				// When searching with the same level
-				const results: ImageSearchResult[] = await client.imageSearch(TEST_QUERY, token, { safeSearch });
+				const response: SearchResponse<ImageSearchResult> = await client.imageSearch(TEST_QUERY, token, {
+					safeSearch
+				});
 
 				// Then DDG accepts the level and returns a non-empty list
-				assert.ok(results.length > 0, 'results should not be empty');
+				assert.ok(response.results.length > 0, 'results should not be empty');
+				// And the next page keeps the level's i.js `p` value
+				assert.ok(response.nextUrl != null, 'nextUrl should be set');
+				assert.equal(new URL(response.nextUrl).searchParams.get('p'), safeSearch === 'Off' ? '-1' : '1');
 			});
 		}
 	});

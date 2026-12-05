@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import DdgHttpClient from '../../src/common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from '../../src/common/DdgSearchOptions.ts';
 import ImageSearchClient from '../../src/image/ImageSearchClient.ts';
+import type ImageSearchPage from '../../src/image/ImageSearchPage.ts';
 import ImageSearchParser from '../../src/image/ImageSearchParser.ts';
 import ImageSearchSession from '../../src/image/ImageSearchSession.ts';
 
@@ -66,6 +67,27 @@ describe('ImageSearchSession', () => {
 			assert.equal(httpClient.urls[1]?.searchParams.get('p'), '-1');
 			assert.equal(httpClient.options[0]?.safeSearch, undefined);
 			assert.equal(httpClient.options[1]?.safeSearch, 'Off');
+		});
+	});
+
+	describe('searchPage', () => {
+		it("returns the first page from one i.js request on the session's query and token", async () => {
+			// Given a session for a query and token
+			const httpClient = new RecordingHttpClient();
+			const client = new ImageSearchClient(new ImageSearchParser(), httpClient);
+			const session = new ImageSearchSession(client, 'test', '4-123');
+
+			// When the first page is requested with filters
+			const page: ImageSearchPage = await session.searchPage({ size: 'Large' });
+
+			// Then exactly one i.js request carries the query, token and filters, and the page holds the empty answer
+			assert.equal(httpClient.urls.length, 1);
+			assert.equal(httpClient.urls[0]?.pathname, '/i.js');
+			assert.equal(httpClient.urls[0]?.searchParams.get('q'), 'test');
+			assert.equal(httpClient.urls[0]?.searchParams.get('vqd'), '4-123');
+			assert.equal(httpClient.urls[0]?.searchParams.get('f'), ',size:Large,,,,');
+			assert.deepEqual(page.results, []);
+			assert.equal(page.hasNextPage, false);
 		});
 	});
 });
