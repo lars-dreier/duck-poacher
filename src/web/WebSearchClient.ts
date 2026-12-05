@@ -66,7 +66,7 @@ export default class WebSearchClient {
 	}
 
 	// No cookie here: the level is already in the signed URL, and the browser sends none to links.duckduckgo.com.
-	public async webSearch(query: string, searchUrl: string): Promise<WebSearchResult[]> {
+	public async webSearch(searchUrl: string): Promise<WebSearchResult[]> {
 		const responseText: string = await this._httpClient.get(searchUrl, WebSearchClient.SEARCH_HEADERS);
 
 		return this._parser.parse(responseText);

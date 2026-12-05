@@ -29,7 +29,7 @@
 		"check:exports": "attw --pack .",
 		"prepublishOnly": "npm test && npm run test:live && npm run typecheck && npm run build && npm run check:exports",
 		"dev": "tsdown --watch",
-		"test": "tsx --test \"test/**/!(*.live).test.ts\"",
+        "test": "node --import tsx --test \"test/**/!(*.live).test.ts\"",
 		"test:live": "tsx --test --test-concurrency=1 \"test/**/*.live.test.ts\"",
 		"test:coverage": "tsx --test --experimental-test-coverage --test-concurrency=1 \"test/**/*.test.ts\"",
 		"test:watch": "tsx --test --watch \"test/**/!(*.live).test.ts\"",
