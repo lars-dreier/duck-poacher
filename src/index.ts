@@ -10,6 +10,8 @@ export type {
 	DdgTime,
 	DdgType
 } from './image/DdgImageSearchOptions.ts';
+export type { default as ImageSearchPage } from './image/ImageSearchPage.ts';
 export { default as ImageSearchResult } from './image/ImageSearchResult.ts';
 export type { default as ImageSearchSession } from './image/ImageSearchSession.ts';
+export type { default as WebSearchPage } from './web/WebSearchPage.ts';
 export { default as WebSearchResult } from './web/WebSearchResult.ts';
