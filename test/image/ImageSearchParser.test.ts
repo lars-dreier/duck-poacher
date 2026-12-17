@@ -105,4 +105,51 @@ describe('ImageSearchParser', () => {
 			assert.throws(() => parser.parse(responseText), { name: 'BotChallengeError', reason: 'unknown' });
 		});
 	});
+
+	describe('readChallengeReason', () => {
+		it("returns DDG's category from a challenge body", () => {
+			// Given a challenge body as DDG sends it with HTTP 202
+			const parser = new ImageSearchParser();
+			const responseText: string = JSON.stringify({ challenge: { cc: 'sre' } });
+
+			// When the reason is read
+			const reason: string = parser.readChallengeReason(responseText);
+
+			// Then it is DDG's category
+			assert.equal(reason, 'sre');
+		});
+
+		it('returns unknown for a body without a challenge category', () => {
+			// Given a JSON body without a challenge
+			const parser = new ImageSearchParser();
+
+			// When the reason is read
+			const reason: string = parser.readChallengeReason(JSON.stringify({ results: [] }));
+
+			// Then the reason falls back to unknown
+			assert.equal(reason, 'unknown');
+		});
+
+		it('returns unknown for a body that is not JSON', () => {
+			// Given a plain-text body
+			const parser = new ImageSearchParser();
+
+			// When the reason is read
+			const reason: string = parser.readChallengeReason('Accepted');
+
+			// Then the reason falls back to unknown
+			assert.equal(reason, 'unknown');
+		});
+
+		it('returns unknown for a JSON null body', () => {
+			// Given a body that is JSON but not an object
+			const parser = new ImageSearchParser();
+
+			// When the reason is read
+			const reason: string = parser.readChallengeReason('null');
+
+			// Then the reason falls back to unknown
+			assert.equal(reason, 'unknown');
+		});
+	});
 });

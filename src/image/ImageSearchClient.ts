@@ -12,8 +12,8 @@ import type ImageSearchResult from './ImageSearchResult.ts';
 /**
  * Talks to DuckDuckGo's image endpoint: scrapes a per-query `vqd` token from the search page, then fetches `i.js`
  * with the token, the positional `f` filter string and the safe search level. Further pages follow DDG's `next` URL
- * with the same vqd. A 403 from `i.js` is DDG blocking the client, so it is reported as a `BotChallengeError` like a
- * `challenge` body.
+ * with the same vqd. A 403 or 202 from `i.js` is DDG blocking the client, so it is reported as a `BotChallengeError`
+ * like a `challenge` body.
  */
 export default class ImageSearchClient {
 	// Order is important
@@ -62,6 +62,8 @@ export default class ImageSearchClient {
 	private static readonly FORBIDDEN_STATUS: number = 403;
 
 	private static readonly FORBIDDEN_REASON: string = 'forbidden';
+
+	private static readonly ACCEPTED_STATUS: number = 202;
 
 	public constructor(
 		private readonly _parser: ImageSearchParser,
@@ -129,7 +131,8 @@ export default class ImageSearchClient {
 		return new SearchResponse(response.results, nextUrl);
 	}
 
-	// DDG blocks i.js either with a `challenge` body or with a plain-text 403; callers get the same error for both.
+	// DDG blocks i.js with a `challenge` body (HTTP 200), a plain-text 403, or the same `challenge` body with HTTP 202;
+	// callers get the same error for all three. DdgHttpClient rejects the 202, so its category is read from the error.
 	private async fetchResults(url: string, options: DdgImageSearchOptions): Promise<string> {
 		try {
 			return await this._httpClient.get(
@@ -141,6 +144,12 @@ export default class ImageSearchClient {
 		catch (error: unknown) {
 			if (error instanceof HttpError && error.statusCode === ImageSearchClient.FORBIDDEN_STATUS) {
 				throw new BotChallengeError(ImageSearchClient.FORBIDDEN_REASON, { cause: error });
+			}
+
+			if (error instanceof HttpError && error.statusCode === ImageSearchClient.ACCEPTED_STATUS) {
+				const reason: string = this._parser.readChallengeReason(error.body?.toString() ?? '');
+
+				throw new BotChallengeError(reason, { cause: error });
 			}
 
 			throw error;

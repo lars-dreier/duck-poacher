@@ -100,6 +100,22 @@ describe('ImageSearchClient', () => {
 			});
 		});
 
+		it("reports a 202 challenge from i.js as a bot challenge with DDG's reason", async () => {
+			// Given a client whose i.js request is answered with HTTP 202 and a challenge body
+			const accepted = new HttpError(202, 'Accepted', {}, Buffer.from(JSON.stringify({ challenge: { cc: 'sre' } })));
+			const client = new ImageSearchClient(new ImageSearchParser(), new StubHttpClient(accepted));
+
+			// When an image search is performed
+			// Then it fails with a BotChallengeError carrying DDG's category and keeping the 202 as its cause
+			await assert.rejects(client.imageSearch('test', '4-123'), (error: unknown) => {
+				assert.ok(error instanceof BotChallengeError);
+				assert.equal(error.reason, 'sre');
+				assert.equal(error.cause, accepted);
+
+				return true;
+			});
+		});
+
 		it('passes other HTTP errors through unchanged', async () => {
 			// Given a client whose i.js request fails with HTTP 500
 			const serverError = new HttpError(500, 'Internal Server Error');
