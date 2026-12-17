@@ -1,10 +1,12 @@
 import SearchResponse from '../common/SearchResponse.ts';
+import UnreadableResponseError from '../common/UnreadableResponseError.ts';
 import WebSearchResult from './WebSearchResult.ts';
 
 /**
  * Parses a `d.js` response into `WebSearchResult`s and DDG's relative next-page URL. The results are an array literal
  * embedded in a `DDG.pageLayout.load('d', [...])` call, found by its marker and a string-aware bracket scan. Entries
- * without a title or URL are skipped; a missing marker or unbalanced array throws.
+ * without a title or URL are skipped; a missing marker or unbalanced array throws an `UnreadableResponseError` that
+ * keeps the body.
  */
 export default class WebSearchParser {
 	private static readonly RESULTS_MARKER: string = "DDG.pageLayout.load('d',";
@@ -40,7 +42,7 @@ export default class WebSearchParser {
 		const markerIndex: number = responseText.indexOf(WebSearchParser.RESULTS_MARKER);
 
 		if (markerIndex < 0) {
-			throw new Error('Unable to read results from DuckDuckGo response.');
+			throw new UnreadableResponseError(responseText);
 		}
 
 		const arrayStart: number = responseText.indexOf('[', markerIndex);
@@ -83,7 +85,7 @@ export default class WebSearchParser {
 			}
 		}
 
-		throw new Error('Unable to read results from DuckDuckGo response.');
+		throw new UnreadableResponseError(text);
 	}
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type SearchResponse from '../../src/common/SearchResponse.ts';
+import UnreadableResponseError from '../../src/common/UnreadableResponseError.ts';
 import WebSearchParser from '../../src/web/WebSearchParser.ts';
 import type WebSearchResult from '../../src/web/WebSearchResult.ts';
 
@@ -77,6 +78,32 @@ describe('WebSearchParser', () => {
 			// Then the parsed list is empty and there is no next-page URL
 			assert.equal(response.results.length, 0);
 			assert.equal(response.nextUrl, undefined);
+		});
+
+		it('throws an UnreadableResponseError keeping the body when the results marker is missing', () => {
+			// Given a body without DDG.pageLayout.load('d', ...)
+			const parser = new WebSearchParser();
+			const responseText: string = 'window.execDeep = function() {obfuscated();};';
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
+		});
+
+		it('throws an UnreadableResponseError keeping the body when the results array is unbalanced', () => {
+			// Given a body whose results array never closes
+			const parser = new WebSearchParser();
+			const responseText: string = `DDG.pageLayout.load('d',[{"t":"Example","u":"https://example.com/"}`;
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
 		});
 	});
 });
