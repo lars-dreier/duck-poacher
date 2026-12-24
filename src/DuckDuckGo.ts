@@ -17,9 +17,9 @@ import type WebSearchResult from './web/WebSearchResult.ts';
  *
  * Stateless across calls: each search mints a fresh per-request token before
  * running, so a single call makes two live HTTP requests. To run several image searches for one query on a single
- * token, use `createImageSearchSession`. To page through results, use `imageSearchPage` or `webSearchPage`: they
- * return the first page, whose `fetchNextPage` fetches the next one. The library's composition root: it builds the
- * clients and their dependencies.
+ * token, use `createImageSearchSession`. To page through image results, use `imageSearchPage`: it returns the first
+ * page, whose `fetchNextPage` fetches the next one. Web results are limited to the first page. The library's
+ * composition root: it builds the clients and their dependencies.
  */
 export default class DuckDuckGo {
 	private readonly _imageSearch: ImageSearchClient = new ImageSearchClient(
@@ -99,8 +99,9 @@ export default class DuckDuckGo {
 	 * @param query - The search term.
 	 * @param options - Optional safe search level (DDG's moderate default when omitted).
 	 * @returns The parsed web results.
-	 * @throws If the signed search URL cannot be scraped from the response, or
-	 * if the search response body cannot be parsed. HTTP errors are propagated.
+	 * @throws `BotChallengeError` (`reason` `browser-check`) if DuckDuckGo answers the search with its browser check.
+	 * Also throws if the signed search URL cannot be scraped from the response, or if the search response body cannot
+	 * be parsed. HTTP errors are propagated.
 	 */
 	public async webSearch(query: string, options?: DdgSearchOptions): Promise<WebSearchResult[]> {
 		const page: WebSearchPage = await this.webSearchPage(query, options);
@@ -108,19 +109,10 @@ export default class DuckDuckGo {
 		return page.results;
 	}
 
-	/**
-	 * Runs a web search and returns its first page.
-	 *
-	 * `fetchNextPage` on the page fetches further pages strictly in order, one request each. Each page's URL comes
-	 * signed in the previous response, so the query and safe search level stay those of the first page.
-	 *
-	 * @param query - The search term.
-	 * @param options - Optional safe search level (DDG's moderate default when omitted), fixed for all pages.
-	 * @returns The first page.
-	 * @throws If the signed search URL cannot be scraped from the response, or
-	 * if the search response body cannot be parsed. HTTP errors are propagated.
-	 */
-	public async webSearchPage(query: string, options?: DdgSearchOptions): Promise<WebSearchPage> {
+	// Web paging is kept but not public: DDG answers every d.js page after the first with its `jsa` browser check
+	// (HTTP 202) for this client, so `fetchNextPage` would always throw `BotChallengeError('browser-check')`. Make it
+	// public again, and export `WebSearchPage`, once page 2 can be fetched.
+	private async webSearchPage(query: string, options?: DdgSearchOptions): Promise<WebSearchPage> {
 		const searchUrl: string = await this._webSearch.generateToken(query, options);
 		const response: SearchResponse<WebSearchResult> = await this._webSearch.webSearch(searchUrl);
 

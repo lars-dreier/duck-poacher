@@ -48,7 +48,7 @@ const argumentsPerLine = {
 export default tseslint.config(
 	// Files ESLint should never look at.
 	{
-		ignores: ['dist/', 'build/', 'out/', 'node_modules/', 'coverage/', 'tsdown.config.ts']
+		ignores: ['dist/', 'build/', 'out/', 'node_modules/', 'coverage/', 'tsdown.config.ts', '.claude/']
 	},
 	// Base JavaScript recommendations.
 	js.configs.recommended,

@@ -94,11 +94,14 @@ describe('DuckDuckGo', () => {
 		});
 	});
 
-	describe('webSearchPage', () => {
+	// Skipped while web paging is not public: DDG answers d.js page 2 with its `jsa` browser check (HTTP 202) for this
+	// client. Remove the skip when `webSearchPage` is made public again.
+	describe('webSearchPage', { skip: 'DDG gates d.js page 2 with a browser check; web paging is not public' }, () => {
 		it('returns a first page whose signed next page DDG serves', { timeout: NETWORK_TIMEOUT_MS }, async () => {
 			// Given the first page of a web search
 			const client = new DuckDuckGo();
-			const page: WebSearchPage = await client.webSearchPage(TEST_QUERY);
+			// Element access reaches the private method, which stays callable while hidden from the API.
+			const page: WebSearchPage = await client['webSearchPage'](TEST_QUERY);
 
 			// When the next page is fetched
 			const nextPage: WebSearchPage = await page.fetchNextPage();
