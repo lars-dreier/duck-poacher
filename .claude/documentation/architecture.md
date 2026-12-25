@@ -3,7 +3,7 @@ title: "Architecture & Internals"
 description: "How duck-poacher works inside: the DuckDuckGo composition root, ImageSearchClient and ImageSearchSession (vqd token reuse), WebSearchClient and the shared DdgHttpClient, the token→search→parse flow, image filter encoding, pagination (SearchResponse, ImageSearchPage, the private WebSearchPage), safe search handling, parsers, bot-challenge detection, DuckDuckGo protocol quirks and error handling."
 category: "architecture"
 tags: ["architecture", "design", "ddg", "search-strategy", "data-flow", "internals", "safe-search", "bot-challenge", "session", "pagination"]
-last_updated: "2026-12-24T15:00:20Z"
+last_updated: "2026-12-25T11:17:51Z"
 related_docs: ["ddg-protocol.md", "overview.md", "code-style.md", "testing.md"]
 ---
 
@@ -105,7 +105,7 @@ Builds the first-page URL with `createSearchUrl` and calls `fetchPage`. URL para
 
 `fetchPage(url, token, options): Promise<SearchResponse<ImageSearchResult>>` fetches any `i.js` page, first or later. `fetchResults` GETs `url` with `SEARCH_HEADERS` plus any safe search cookie and maps a 403 to `BotChallengeError('forbidden')` and a 202 to `BotChallengeError` with the `cc` that `_parser.readChallengeReason` reads from the error body. Both carry the `HttpError` as `cause`. The body goes to `_parser.parse`, and `createNextPageUrl` makes the parsed `next` absolute ([Pagination](#pagination)).
 
-`TOKEN_HEADERS` and `SEARCH_HEADERS` extend `BROWSER_HEADERS` (Firefox on macOS) with the `accept` and `sec-fetch-*` values of a top-level page load and of the page's fetch of `i.js` respectively.
+`TOKEN_HEADERS` and `SEARCH_HEADERS` are Firefox on macOS's headers for a top-level page load and for the page's fetch of `i.js`, written out in Firefox's sending order with explicit `host` and `connection`; they share `USER_AGENT`.
 
 **Filter encoding (`createImageSearchOptionsHeader`).** `f` is comma-joined in the fixed order of `OPTION_NAMES` (`time`, `size`, `color`, `type`, `layout`, `license`). A set option contributes `name:value`, an unset one an empty slot. `{ size: 'Large', layout: 'Square' }` encodes to `,size:Large,,,layout:Square,`. The order is load-bearing: reordering `OPTION_NAMES` mis-maps filters. `safeSearch` is not part of `f`.
 
@@ -132,7 +132,7 @@ Clients return `SearchResponse` (`results`, `nextUrl`). From a parser `nextUrl` 
 
 **Image.** `ImageSearchSession.searchPage` copies `options` (`{ ...options }`), so later changes to the caller's object cannot alter later pages. `ImageSearchPage` keeps the client, token and that copy, and `fetchNextPage` calls `ImageSearchClient.fetchPage(nextUrl, token, options)`. `createNextPageUrl` resolves DDG's relative `next` against the fetched `i.js` URL and sets `vqd` to the session token, since `next` omits it. Nothing else is added: later pages carry whatever `f` and `p` DDG put in `next`. The stored options supply the safe search cookie, which `next` cannot carry.
 
-**Web.** `WebSearchPage` keeps the client and the absolute next URL, and `fetchNextPage` calls `WebSearchClient.webSearch(nextUrl)`. Every next URL is signed, so pages come strictly in order with the first page's query and safe search level. Web paging is not public: `DuckDuckGo.webSearchPage` is private and `src/index.ts` does not export `WebSearchPage`. DDG answers every `d.js` page after the first with its browser check (HTTP 202) for this client, so `fetchNextPage` would always throw `BotChallengeError('browser-check')`.
+**Web.** `WebSearchPage` keeps the client and the absolute next URL, and `fetchNextPage` calls `WebSearchClient.webSearch(nextUrl)`. Every next URL is signed, so pages come strictly in order with the first page's query and safe search level. Web paging is not public: `DuckDuckGo.webSearchPage` is private and `src/index.ts` does not export `WebSearchPage`. DDG answers every `d.js` page after the first with its browser check (HTTP 202) for this client, which sends no `jsa` answer there, so `fetchNextPage` would always throw `BotChallengeError('browser-check')`.
 
 ## Safe Search
 
@@ -180,21 +180,23 @@ What the package depends on, and so where a DDG change breaks it first. The prot
 ([testing.md](testing.md#live-integration-tests)).
 
 1. **Scraped tokens.** `TOKEN_REGEX` reads the vqd from page HTML and `SEARCH_URL_REGEX` reads the signed `d.js` URL;
-   a markup change breaks either. `SEARCH_URL_REGEX` only matches the absolute URL of the web tab, not the relative one
-   the images tab embeds.
+   a markup change breaks either. `SEARCH_URL_REGEX` only matches an absolute URL, which only the web tab's
+   `deep_preload_link` and `deep_preload_script` carry; `DDG.deep.initialize` holds a relative one
+   ([embedded values](ddg-protocol.md#results-page)). The scraped URL includes the experiment flags.
 2. **Positional filters.** `f` is positional; see [Image Search](#image-search-imagesearchclient).
 3. **Web response format.** Results and `n` are embedded in a `DDG.pageLayout.load('d', [...])` call, which
    `WebSearchParser` extracts by marker and bracket matching.
 4. **Next-page URLs.** Paging relies on `i.js` `next` staying relative and vqd-free, and on `d.js` `n` staying a
    signed relative URL ([Pagination](#pagination)).
-5. **Browser imitation.** Image search sends a Firefox on macOS user-agent on both requests. Web search sends a Windows
-   Chrome user-agent with `sec-ch-ua` and `sec-fetch-*` headers on `d.js`, and only `dnt` on the page fetch. Node sends
-   HTTP/1.1 and appends `Host` and `Connection` after the given headers unless they are set; browsers send HTTP/2 with
-   `Host` first ([profiles](ddg-protocol.md#browser-request-profiles)).
+5. **Browser imitation.** Image search sends Firefox on macOS's headers in Firefox's order on both requests; it sets
+   `host` and `connection` itself, because Node appends them after the given headers otherwise. Web search sends a
+   Windows Chrome user-agent with `sec-ch-ua` and `sec-fetch-*` headers on `d.js`, and only `dnt` on the page fetch, so
+   Node appends `Host` and `Connection` there. Node sends HTTP/1.1, browsers HTTP/2
+   ([profiles](ddg-protocol.md#browser-request-profiles)).
 6. **Content encoding.** `node-http-toolkit`'s `HttpResponseReader` decompresses gzip, deflate and brotli and throws on
    anything else, including `zstd`, so the clients' `accept-encoding` headers omit `zstd`.
 7. **Bot challenges.** The package sends none of the challenge values (`jsa`, `jsa_hash`, `dp`) browsers add to `i.js`
-   and solves neither the `i.js` challenge nor the `d.js` browser check, so DDG blocks `i.js` after a burst of
+   and to `d.js` pages after the first, and solves neither the `i.js` challenge nor the `d.js` browser check, so DDG blocks `i.js` after a burst of
    requests. Token pages and first-page web search kept working during such blocks. All three `i.js` block forms (a
    `challenge` body with HTTP 200 or 202, and an HTTP 403) and the `d.js` 202 become `BotChallengeError`
    ([forms](ddg-protocol.md#bot-detection)). `i.js` blocks are usually temporary: waiting, or a search on the real

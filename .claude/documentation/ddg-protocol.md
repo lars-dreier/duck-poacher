@@ -3,7 +3,7 @@ title: "DuckDuckGo Search Protocol"
 description: "Reference for DuckDuckGo's undocumented search protocol as observed from browsers: the results page, the vqd token and its rotation, image search (i.js), web search (d.js), pagination, safe search, region, bot detection and browser request profiles, each claim labelled with its evidence and how to re-check it."
 category: "reference"
 tags: ["ddg", "protocol", "vqd", "i.js", "d.js", "safe-search", "pagination", "bot-challenge", "headers"]
-last_updated: "2026-12-24T15:00:20Z"
+last_updated: "2026-12-25T11:16:02Z"
 related_docs: ["architecture.md", "testing.md"]
 ---
 
@@ -35,7 +35,8 @@ publishes none of this and changes it without notice, so every claim carries a l
 - **[unknown]**: open; listed again under [Open Questions](#open-questions).
 
 Unless a label names another client, observations come from Firefox 159/160 and Safari 27.2 browser sessions on macOS
-between 2026-11-10 and 2026-11-12, from Germany and through a Turkish VPN. Times are UTC. **Re-check** lines say how to
+between 2026-11-10 and 2026-11-12, from Germany and through a Turkish VPN, and from Firefox 162 on macOS on 2026-12-25,
+from Germany. Times are UTC. **Re-check** lines say how to
 confirm a claim in a browser: open the developer tools' network tab, then search.
 
 ## Overview
@@ -45,6 +46,7 @@ GET duckduckgo.com/?q=<query>...            results page (HTML)
   │ embeds: vqd, signed d.js URL, __sc__ challenge
   ├─► GET duckduckgo.com/i.js?...&vqd=...   image results (JSON), next page: same vqd + offset
   ├─► GET links.duckduckgo.com/d.js?...     web results (JS), next page: signed URL from the response
+  ├─► GET duckduckgo.com/t.js?...           early triggers; carries the challenge answer
   └─► GET duckduckgo.com/qna.js?...&vqd=... Q&A panel; carries the same vqd
 ```
 
@@ -98,8 +100,9 @@ parameters (`ia=web`, `iax=images`, `ia=images`, `atb=…`, `origin`, `we_*`) do
 | Value | Form | Changes |
 |---|---|---|
 | `vqd="4-…"` | JS variable | per query and UTC hour |
-| `DDG.deep.initialize('<d.js URL>')` | absolute `https://links.duckduckgo.com/d.js?…` on the web tab, relative `/d.js?…` on the images tab | per page load; signs the safe search level and region in force |
-| `window.__sc__={ h:'…', d:'…' }` | base64 challenge hash and signed blob | per page load |
+| `DDG.deep.initialize('<d.js URL>')` | relative `/d.js?…` on both tabs | per page load; signs the safe search level and region in force |
+| `<link id="deep_preload_link" rel="preload" href="…">`, `<script async id="deep_preload_script" src="…">` | web tab only: the same URL, absolute (`https://links.duckduckgo.com/d.js?…`), with the experiment flags appended; the browser's first `d.js` request | per page load |
+| `window.__mrsc__={ mj:1, h:'…', d:'…', s:function… }`, then `window.__sc__=window.__mrsc__` | challenge hash, signed blob and answer function ([Bot Detection](#bot-detection)) | per page load |
 | `rl="us-en"`, `ct` | locale and country of the request | with region setting and IP |
 
 Both tab variants work for both search types: the `d.js` URL from the images page returns web results
@@ -144,9 +147,11 @@ Both tab variants work for both search types: the `d.js` URL from the images pag
 **Pagination** **[observed 2026-11-12]**
 
 `next` is a relative URL with `s` advanced by 100 (`100`, `200`, `300`) and `u=bing`. It carries no vqd and no
-signature: the browser appends the same vqd and `__sc__` values for every page.
+signature: the browser appends `vqd`, `jsa`, `jsa_hash`, `dp`, `journey_id` and an experiment flag to it, otherwise
+unchanged, with the same values for every page.
 
-`next` keeps the request's `q`, `l`, `f` and Moderate's `p=1`; `f=,,,,,` and `f=,size:Large,,,,` both came back
+`next` keeps the request's `q`, `l`, `f` and `p`. `p` is `-1` under Off and `1` under Moderate and Strict in every
+recorded browser response **[observed 2026-11-10 and 2026-11-12]**; `f=,,,,,` and `f=,size:Large,,,,` came back
 unchanged **[observed 2026-11-13 with this package's Node client]**. `next` with only the vqd appended, without challenge
 values, returned page 2 **[observed 2026-12-05 with this package's Node client]**.
 
@@ -174,7 +179,8 @@ previous `d.js` response (later pages) supplies a valid URL. Re-check: compare `
 | `ct` | `TR` | country derived from IP |
 | `ex` or `p` | `-1` | safe search ([table](#safe-search)) |
 | `dp` | base64 | signature over the URL |
-| `t`, `a`, `sp`, `p_ent`, `host_region`, `perf_*`, `journey_id`, `*exp`, `wpa`, `wpl`, `dfrsp`, `wrap`, `aps` | | source, telemetry and experiment flags; carried along as given |
+| `jsa`, `jsa_hash` | base64 | challenge answer on pages after the first ([Bot Detection](#bot-detection)) |
+| `t`, `a`, `sp`, `p_ent`, `host_region`, `perf_*`, `journey_id`, `*exp`, `wpa`, `wpl`, `dfrsp`, `wrap`, `aps`, `baa`, `bpa`, `prev_s` | | source, telemetry and experiment flags; carried along as given |
 
 **Response**
 
@@ -186,16 +192,19 @@ JavaScript that calls `DDG.pageLayout.load('d', [ … ])` with an array of resul
 | `u` | URL |
 | `a` | snippet, HTML with `<b>` highlights |
 | `d`, `i`, `sn`, `c` | display URL, host, site name, canonical URL |
-| `n` | after the last result: the next page's `d.js` URL, relative, with its own `dp`; on the last result in browsers, on a standalone `{"n": …}` entry in the Node client's 2026-12-24 response |
+| `n` | the next page's `d.js` URL, relative, with its own `dp`; a standalone last entry `{"n": "…"}` in every recorded response **[observed 2026-11-12 in every Firefox and Safari response; 2026-12-24 with this package's Node client]** |
 
 **Pagination** **[observed 2026-11-12]**
 
 Follow `n`. Offsets are uneven (`0`, `10`, `25`, `40`) and every page has a new `dp`, so pages must be fetched in
 order. **Unknown:** how long a `d.js` URL stays valid.
 
-From the Node client, page 1's `n` had `s=10`, an added empty `p=`, the same `vqd` and `ex`, and no telemetry or
-experiment flags; fetching it returned a browser check instead of results ([Bot Detection](#bot-detection))
-**[observed 2026-12-17 and 2026-12-24 with this package's Node client]**.
+`n` has the next `s`, an added empty `p=`, the same `vqd` and `ex`, and none of the first URL's telemetry or experiment
+flags; from page 2 on it also carries `prev_s`. Firefox appends experiment flags, `journey_id`, `bpa`, `baa`, `wrap`,
+then `jsa` and `jsa_hash` to `n` and changes nothing else, `dp` included; page 2 returned results
+**[observed 2026-12-25, Firefox 162]**. On 2026-11-12 Firefox appended no challenge values and pages 2 and 3 returned
+results. This package's Node client sends `n` unchanged and got a browser check instead of page 2
+([Bot Detection](#bot-detection)) **[observed 2026-12-17 and 2026-12-24]**.
 
 ## Safe Search
 
@@ -228,12 +237,39 @@ Re-check: switch the safe search setting and compare the page's cookie, `i.js` `
 
 ## Bot Detection
 
-**The challenge** **[observed 2026-11-12]**
+**The challenge** **[observed 2026-12-25]**
 
-The results page embeds `window.__sc__ = { h, d }`: `h` is a base64 JSON hash (`{"h":"…","v":1}`), `d` a signed blob.
-An obfuscated page script computes an answer from them (`jsa`, base64 `{"v":1,"h":<number>}`). The browser sends
-`jsa`, `jsa_hash` (= `h`) and `dp` (= `d`) with every `i.js` request, reusing one page's values across all
-`i.js` pages until the next page load. `__sc__` changes with every page load. `d.js` requests carry no challenge values.
+The results page embeds `window.__mrsc__ = { mj, h, d, s }` and assigns it to `window.__sc__`. `h` is base64 JSON of one
+hash per probe (`{"a":"…","b":"…","h":"…","hb":"…","hbc":"…","p":"…","up":"…","us":"…","v":2}`), `d` a signed blob,
+and `s` an inline obfuscated function (about 11 KB) that runs browser-API and DOM probes, times itself with
+`performance.now()`, and returns the answer `jsa`, base64 `{"v":2,"h":…,"b":…,"u":…,"hb":…,"hbc":…,"p":…,"a":…,"d":{"j":…}}`.
+The page computes it once (cached as `__sc__.r`) and sends the same values everywhere until the next page load:
+`jsa`, `jsa_hash` (= `h`) and `dp` (= `d`) on every `t.js` and `i.js` request, and `jsa` and `jsa_hash` on every
+`d.js` page after the first, which keeps the `dp` signature from `n`. The first `d.js` request carries none.
+
+`s` passes a fixed input per field (`h` also gets a chain of transform keys) through probes whose results only a real
+browser engine produces. What it reads **[observed 2026-12-25, from the recording's `s` run in Node with stubbed
+`window`/`document` and from its decoded string table]**:
+
+- HTML parser error recovery: the `innerHTML` length after setting malformed markup (`<p><div></p><p></div`,
+  `<br><div></br><br></div`, `<li><div></li><li></div`, `<div><div></div><div></div`), and `children`,
+  `querySelectorAll` and `NodeList` on the result.
+- Layout: a hidden, absolutely positioned inline-block with `padding:8px` appended to `document.documentElement`, read
+  through `offsetWidth`, `offsetHeight`, `getBoundingClientRect().width` and `scrollHeight`.
+- CSS: whether `style.height = "-5px"` is rejected, a `--sc-a` custom property and `data-d` attribute on an element
+  with class `sc-a`, read back through `getPropertyValue`, and `zIndex`/`auto`.
+- An `iframe` with `srcdoc`, its `contentWindow`, `self` and `[object Window]`.
+- `document.all`, `navigator.userAgent`, `navigator.webdriver`, and `baseURI`, `href`, `origin`, `protocol`.
+- Engine and tampering checks: `Function.prototype.toString` output (`[native code]`), `Proxy`,
+  `Error.captureStackTrace`, `Object.isSealed`, `Symbol`.
+- `performance.now()` around the whole run (`d.j`) and the navigation type (`n: 2` for back/forward).
+
+With stubs, Node answered `{"h":null,"b":-1,"u":-1,"hb":950,"hbc":150,"p":236,"a":-1,…}` where Firefox, on the same
+page load, answered `{"h":152271,"b":216,"u":39,"hb":949,"hbc":149,"p":238,"a":8211,…}`; `-1` marks a probe that
+threw.
+
+On 2026-11-12 the hash and answer were version 1 (`{"h":"…","v":1}`, `{"v":1,"h":<number>}`) and no `d.js` request
+carried challenge values.
 
 **Blocks** **[observed by 2026-11-09 with this package's Node client; 2026-11-11 with curl; 2026-12-17 and 2026-12-24 with the Node client]**
 
@@ -249,9 +285,11 @@ time. A block takes one of these forms:
 | `d.js` HTTP 202 for page 2 (the `n` URL) while page 1 returned results: an obfuscated `jsa` browser check (version 2: hashed browser-API probes plus timing) that re-requests the page via `DDG.deep.initialize('/d.js?…&dp=<new>&jsa_hash=…&jsa=…')` | Node client, from a fresh state, 2026-12-17 and 2026-12-24 |
 
 The curl rows come from a client that differs from browsers in protocol, TLS stack and headers. The Node client got
-the `d.js` page-2 check on both runs, 43 ms and 10 s after page 1, so rapid paging is not the trigger. **Unknown:**
-whether browsers get that check; whether it depends on IP reputation; whether results-page requests count towards an
-`i.js` block.
+the `d.js` page-2 check on both runs, 43 ms and 10 s after page 1, so rapid paging is not the trigger. Firefox sent no
+challenge values on `d.js` pages on 2026-11-12 and sends them from page 2 on since at least 2026-12-25: DDG added the
+answer to `d.js` paging between those dates, which matches the Node client's check from 2026-12-17. **Unknown:**
+whether an answer is bound to the page load that issued `h`; whether results-page requests count towards an `i.js`
+block.
 
 ## Browser Request Profiles
 
@@ -284,9 +322,8 @@ current release.
 |---|---|
 | Does `i.js` accept the previous hour's vqd? | Send one `i.js` request with a vqd from the previous UTC hour, from a non-browser client |
 | Does the `vqd` field in an `i.js` response change after a rotation? | Page through image results across a full UTC hour |
-| Does `i.js` `next` carry `p=-1` under safe search Off? | Page an image search with safe search Off |
 | What marks the last page: `next` absent or empty on `i.js`, `n` absent on `d.js`? Does an empty `i.js` page still carry `next`? | Page a query with few results to its end |
 | How long does a `d.js` URL stay valid? | Fetch a scraped `d.js` URL again after increasing delays |
-| Do browsers get the `d.js` page-2 browser check, and does it depend on IP reputation? | Page web results in a browser and check page 2's `d.js` status; compare non-browser runs from different IPs |
+| Does `d.js` page 2 accept `jsa` and `jsa_hash` taken from a browser's page load? | Copy both from a browser session for the same query and hour and append them to `n` from Node |
 | Do results-page requests count towards a block? | Compare block onset with and without extra page loads between `i.js` requests |
 | Exact rotation instant | Load a query every few seconds around a full UTC hour |
