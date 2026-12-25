@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import BotChallengeError from '../../src/common/BotChallengeError.ts';
 import type SearchResponse from '../../src/common/SearchResponse.ts';
+import UnreadableResponseError from '../../src/common/UnreadableResponseError.ts';
 import ImageSearchParser from '../../src/image/ImageSearchParser.ts';
 import type ImageSearchResult from '../../src/image/ImageSearchResult.ts';
 
@@ -103,6 +104,45 @@ describe('ImageSearchParser', () => {
 			// When the response is parsed
 			// Then the reason falls back to unknown
 			assert.throws(() => parser.parse(responseText), { name: 'BotChallengeError', reason: 'unknown' });
+		});
+
+		it('throws an UnreadableResponseError keeping the body when the body is not JSON', () => {
+			// Given an HTML body in place of i.js JSON
+			const parser = new ImageSearchParser();
+			const responseText: string = '<!DOCTYPE html><html><body>Not results</body></html>';
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
+		});
+
+		it('throws an UnreadableResponseError keeping the body when the results array is missing', () => {
+			// Given a JSON body without results or a challenge
+			const parser = new ImageSearchParser();
+			const responseText: string = JSON.stringify({ next: 'i.js?q=duck&o=json&s=100' });
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
+		});
+
+		it('throws an UnreadableResponseError keeping the body when the body is JSON null', () => {
+			// Given a body that is JSON but not an object
+			const parser = new ImageSearchParser();
+			const responseText: string = 'null';
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
 		});
 	});
 

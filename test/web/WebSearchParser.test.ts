@@ -105,5 +105,18 @@ describe('WebSearchParser', () => {
 				return true;
 			});
 		});
+
+		it('throws an UnreadableResponseError keeping the body when the results array is not valid JSON', () => {
+			// Given a body whose balanced results array holds a JavaScript literal that JSON rejects
+			const parser = new WebSearchParser();
+			const responseText: string = `DDG.pageLayout.load('d',[{t:'Example',u:'https://example.com/'}]);`;
+
+			// When / Then parsing rejects it and keeps the body for diagnosis
+			assert.throws(() => parser.parse(responseText), (error: unknown) => {
+				assert.ok(error instanceof UnreadableResponseError);
+				assert.equal(error.responseText, responseText);
+				return true;
+			});
+		});
 	});
 });

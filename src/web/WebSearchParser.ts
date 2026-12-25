@@ -5,8 +5,8 @@ import WebSearchResult from './WebSearchResult.ts';
 /**
  * Parses a `d.js` response into `WebSearchResult`s and DDG's relative next-page URL. The results are an array literal
  * embedded in a `DDG.pageLayout.load('d', [...])` call, found by its marker and a string-aware bracket scan. Entries
- * without a title or URL are skipped; a missing marker or unbalanced array throws an `UnreadableResponseError` that
- * keeps the body.
+ * without a title or URL are skipped; a missing marker, an unbalanced array or an array that is not valid JSON throws
+ * an `UnreadableResponseError` that keeps the body.
  */
 export default class WebSearchParser {
 	private static readonly RESULTS_MARKER: string = "DDG.pageLayout.load('d',";
@@ -49,7 +49,12 @@ export default class WebSearchParser {
 		const arrayEnd: number = this.findMatchingBracket(responseText, arrayStart);
 		const arrayLiteral: string = responseText.slice(arrayStart, arrayEnd + 1);
 
-		return JSON.parse(arrayLiteral) as IDdgWebResult[];
+		try {
+			return JSON.parse(arrayLiteral) as IDdgWebResult[];
+		}
+		catch {
+			throw new UnreadableResponseError(responseText);
+		}
 	}
 
 	private findMatchingBracket(text: string, openIndex: number): number {
