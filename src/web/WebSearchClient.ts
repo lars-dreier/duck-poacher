@@ -1,12 +1,17 @@
+import { HttpError } from 'node-http-toolkit';
 import type * as http from 'node:http';
+import BotChallengeError from '../common/BotChallengeError.ts';
 import type DdgHttpClient from '../common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from '../common/DdgSearchOptions.ts';
+import SearchResponse from '../common/SearchResponse.ts';
 import type WebSearchParser from './WebSearchParser.ts';
 import type WebSearchResult from './WebSearchResult.ts';
 
 /**
  * Talks to DuckDuckGo's web endpoint: scrapes the signed `links.duckduckgo.com/d.js` URL from the search page, then
  * fetches it with browser-like script headers. The safe search level is fixed into that URL when it is scraped.
+ * Further pages follow the signed `n` URL each response carries. A 202 from `d.js` is DDG's browser check, which the
+ * package does not solve, so it is reported as a `BotChallengeError`.
  */
 export default class WebSearchClient {
 	private static readonly TOKEN_HEADERS: http.OutgoingHttpHeaders = {
@@ -35,6 +40,10 @@ export default class WebSearchClient {
 	// The web endpoint gates on a signed `dp` blob that only DDG's page JS can mint, so the full
 	// d.js URL is scraped from the page rather than built from a vqd (unlike the image client).
 	private static readonly SEARCH_URL_REGEX: RegExp = /https:\/\/links\.duckduckgo\.com\/d\.js\?[^"']+/;
+
+	private static readonly ACCEPTED_STATUS: number = 202;
+
+	private static readonly BROWSER_CHECK_REASON: string = 'browser-check';
 
 	public constructor(
 		private readonly _parser: WebSearchParser,
@@ -66,9 +75,30 @@ export default class WebSearchClient {
 	}
 
 	// No cookie here: the level is already in the signed URL, and the browser sends none to links.duckduckgo.com.
-	public async webSearch(query: string, searchUrl: string): Promise<WebSearchResult[]> {
-		const responseText: string = await this._httpClient.get(searchUrl, WebSearchClient.SEARCH_HEADERS);
+	// DDG's `n` is relative and signed; resolve it against the fetched URL and never re-encode its query.
+	public async webSearch(searchUrl: string): Promise<SearchResponse<WebSearchResult>> {
+		const responseText: string = await this.fetchResults(searchUrl);
+		const response: SearchResponse<WebSearchResult> = this._parser.parse(responseText);
+		const nextUrl: string | undefined = response.nextUrl == null
+			? undefined
+			: new URL(response.nextUrl, searchUrl).href;
 
-		return this._parser.parse(responseText);
+		return new SearchResponse(response.results, nextUrl);
+	}
+
+	// DDG answers d.js with HTTP 202 and an obfuscated `jsa` script instead of results when it wants proof of a
+	// browser: the script fingerprints browser APIs and re-requests the page with the answer. The body carries no
+	// challenge category, so the reason is fixed.
+	private async fetchResults(searchUrl: string): Promise<string> {
+		try {
+			return await this._httpClient.get(searchUrl, WebSearchClient.SEARCH_HEADERS);
+		}
+		catch (error: unknown) {
+			if (error instanceof HttpError && error.statusCode === WebSearchClient.ACCEPTED_STATUS) {
+				throw new BotChallengeError(WebSearchClient.BROWSER_CHECK_REASON, { cause: error });
+			}
+
+			throw error;
+		}
 	}
 }

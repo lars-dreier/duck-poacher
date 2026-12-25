@@ -3,7 +3,7 @@ title: "Code Style & Conventions"
 description: "How code is written: naming, files and classes, class member order, access modifiers, fields and constructor parameters, dependency injection, types, const-object enums, imports, formatting and comments."
 category: "guide"
 tags: ["code-style", "conventions", "naming", "oop", "member-order", "eslint", "dprint"]
-last_updated: "2026-11-09T21:41:39Z"
+last_updated: "2026-12-24T15:00:20Z"
 related_docs: ["development.md", "architecture.md", "testing.md"]
 ---
 
@@ -50,12 +50,13 @@ other.
 | Classes | PascalCase | `DuckDuckGo`, `WebSearchParser` |
 | Interfaces | PascalCase, prefixed `I` **[lint]** | `IDdgResult`, `IDdgWebResult` |
 | Type aliases | PascalCase, no prefix | `DdgSafeSearch`, `DdgSearchOptions` |
+| Type parameters | `T` + PascalCase role | `TResult` |
 | Methods / locals / parameters | camelCase | `generateToken`, `searchUrl` |
 | Private fields, accessors and parameter properties | `_camelCase` **[lint]** | `_parser`, `_options`, `_safeSearch` |
 | Private methods | camelCase, no underscore | `createSearchUrl` |
 | Unused parameters after the last used one | `_` prefix **[lint]** | — |
 | Static readonly constants | UPPER_SNAKE_CASE **[lint]** | `SEARCH_HEADERS`, `TOKEN_REGEX` |
-| Boolean fields and locals | `is` / `has` / `can` prefix | `isInString` |
+| Boolean fields, getters and locals | `is` / `has` / `can` prefix | `isInString`, `hasNextPage` |
 
 **Acronyms are written as words:** `Ddg`, `Http`, `Url`, `Json`. Never `DDG`, `HTTP`, `URL`. This applies to
 identifiers only; prose, comments and string literals write acronyms normally ("the live DDG API"). Names from
@@ -78,7 +79,8 @@ Behavior lives in classes. Each class file default-exports exactly **one** class
 | Kind | Form | Example |
 |---|---|---|
 | State or behavior (unless a row below applies) | class | `ImageSearchClient`, `GlobalSearchOptions` |
-| Value objects | class with `public readonly` constructor parameter properties | `WebSearchResult` |
+| Value objects | class with `public readonly` constructor parameter properties | `WebSearchResult`, `SearchResponse` |
+| Errors | `Error` subclass with `public override readonly name: string` set to the class name, so callers can match it where `instanceof` fails; extra data as `public readonly` constructor parameter properties | `BotChallengeError`, `UnreadableResponseError` |
 | Type aliases and const-object enums | named export from a file named exactly like it; companion types may sit beside the main one | `DdgImageSearchOptions.ts` (`DdgSize`, `DdgLayout`, …) |
 | Internal protocol shapes | non-exported `I`-prefixed interfaces beside the one class that reads them | `IDdgWebResult` in `WebSearchParser.ts` |
 
@@ -117,7 +119,7 @@ export default class WebSearchClient {
 		// …
 	}
 
-	public async webSearch(query: string, searchUrl: string): Promise<WebSearchResult[]> {
+	public async webSearch(searchUrl: string): Promise<SearchResponse<WebSearchResult>> {
 		// …
 	}
 }
@@ -148,9 +150,11 @@ Constructor injection only, wired by hand.
 
 - Every dependency is a constructor parameter (`ImageSearchClient` receives its `ImageSearchParser` and `DdgHttpClient`).
 - Classes don't call `new` on their dependencies. `DuckDuckGo` is the composition root: it builds both clients,
-  their parsers and a `DdgHttpClient` for each, so the public `new DuckDuckGo()` stays argument-free. Tests build the
-  graph themselves (`new WebSearchClient(new WebSearchParser(), new DdgHttpClient())`).
-- Value objects and per-request helpers may be constructed anywhere: results, errors, `URLSearchParams`,
+  their parsers and a `DdgHttpClient` for each, so the public `new DuckDuckGo()` stays argument-free. Objects that
+  carry one search's state (`ImageSearchSession`, `ImageSearchPage`, `WebSearchPage`) are created at runtime by
+  whoever holds the client, which passes it on as the first constructor argument. Tests build the graph themselves
+  (`new WebSearchClient(new WebSearchParser(), new DdgHttpClient())`).
+- Value objects and per-request helpers may be constructed anywhere: results, errors, `URL` / `URLSearchParams`,
   `GlobalSearchOptions`, and `node-http-toolkit`'s request/reader objects.
 - No module-level singletons or mutable module state.
 
@@ -164,8 +168,9 @@ Constructor injection only, wired by hand.
 
   Annotations exist for the reader: write the domain name (`WebSearchResult[]`, `DdgImageSearchOptions`).
 - Inside a class, a helper function is a private method rather than an arrow assigned to a `const`.
-- `unknown` instead of `any` **[lint]**; narrow with type guards or a cast to a named protocol shape
-  (`JSON.parse(responseText) as IDdgResponse`).
+- `unknown` instead of `any` **[lint]**, catch bindings included (`catch (error: unknown)`); narrow with type guards
+  (`error instanceof HttpError`) or a cast to a named protocol shape (`JSON.parse(responseText) as IDdgResponse`).
+- Nullish checks are `== null` / `!= null`; every other comparison uses `===` / `!==`.
 - A closed mapping over a union is a `switch` with one `case` per member and no `default`, so a new member fails
   `npm run typecheck` under `noImplicitReturns` (`GlobalSearchOptions.createSafeSearchCookie`).
 
@@ -197,7 +202,9 @@ union type is enough (`DdgSafeSearch`, `DdgSize`).
   (`import type * as http from 'node:http';`); tests use `import assert from 'node:assert/strict';` and
   `import { describe, it } from 'node:test';`.
 - Default export for classes; named exports for type aliases, const-object enums and companion types. The barrel
-  re-exports classes as `export { default as DuckDuckGo }` and types with `export type`.
+  re-exports classes as `export { default as DuckDuckGo }` and types with `export type`; a class consumers only
+  receive from the library may be re-exported type-only (`export type { default as ImageSearchSession }`,
+  `ImageSearchPage`).
 
 ## Formatting
 
@@ -219,8 +226,9 @@ that pairs like `params.append('q', query)` stay together. Specs are not linted 
 ## Comments
 
 Every class carries a short `/** ... */` JSDoc summary, ideally one sentence, saying what it does. Add a salient
-behavior (what it scrapes, what it throws on) only when the signature and code don't show it. The public surface (`DuckDuckGo`'s methods, the exported option types and result
-properties) is documented member by member. Inline comments are reserved for non-obvious decisions:
+behavior (what it scrapes, what it throws on) only when the signature and code don't show it. The public surface
+(`DuckDuckGo`'s methods, the members of `ImageSearchSession` and `ImageSearchPage`, the exported option types, and
+result and error properties) is documented member by member. Inline comments are reserved for non-obvious decisions:
 `// Order is important` above `OPTION_NAMES`, the browser-header mimicry in `WebSearchClient`, why the signed
 `d.js` URL is scraped rather than built.
 
