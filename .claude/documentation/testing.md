@@ -3,7 +3,7 @@ title: "Testing Guide"
 description: "How the test suite is structured and run: the node:test runner via tsx, live integration tests against the real DuckDuckGo API (image search and pages, image search sessions, web search), offline specs for parsers, value objects, errors, options, request headers, sessions, pagination and HTTP decoding using HttpClient test doubles or a loopback server, shared fixtures, and conventions."
 category: "guide"
 tags: ["testing", "node-test", "tsx", "integration", "live-api", "conventions"]
-last_updated: "2026-12-24T15:00:20Z"
+last_updated: "2026-12-25T11:30:21Z"
 related_docs: ["development.md", "architecture.md", "ddg-protocol.md", "code-style.md", "overview.md"]
 ---
 
@@ -34,8 +34,10 @@ TypeScript runs without a separate compile step.
 | `npm run test:coverage` | Run all specs, offline and live, with `--experimental-test-coverage`, one file at a time |
 | `npm run test:watch` | Re-run the offline specs on change |
 
-`npm test` invokes `node --import tsx --test`, the other scripts `tsx --test`. The offline glob
-relies on the test runner's extglob support.
+All four scripts invoke `node --import tsx --test`, not the `tsx` CLI: `tsx --test` opens an IPC pipe in
+the temp directory and fails with `listen EPERM` where that is not allowed, as in Claude Code's Bash
+sandbox. Live specs still fail inside that sandbox with `ENOTFOUND`, because Node's `https` ignores its
+proxy before Node 22.21. The offline glob relies on the test runner's extglob support.
 
 ## Live Integration Tests
 
