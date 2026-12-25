@@ -26,20 +26,23 @@ export default class ImageSearchClient {
 		'license'
 	];
 
-	// Firefox on macOS, as captured from the browser. accept-encoding omits zstd because HttpResponseReader cannot
-	// decode it.
-	private static readonly BROWSER_HEADERS: http.OutgoingHttpHeaders = {
-		dnt: '1',
-		'sec-gpc': '1',
-		'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0',
-		'accept-language': 'en-US,en;q=0.9',
-		'accept-encoding': 'gzip, deflate, br'
-	};
+	private static readonly USER_AGENT: string =
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0';
+
+	// The header sets below are Firefox on macOS as captured from the browser, in its sending order. host and connection
+	// are set explicitly, because Node would otherwise append them after the given headers. accept-encoding omits zstd
+	// because HttpResponseReader cannot decode it.
 
 	// A top-level page load.
 	private static readonly TOKEN_HEADERS: http.OutgoingHttpHeaders = {
-		...ImageSearchClient.BROWSER_HEADERS,
+		host: 'duckduckgo.com',
+		'user-agent': ImageSearchClient.USER_AGENT,
 		accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+		'accept-language': 'en-US,en;q=0.9',
+		'accept-encoding': 'gzip, deflate, br',
+		dnt: '1',
+		'sec-gpc': '1',
+		connection: 'keep-alive',
 		'upgrade-insecure-requests': '1',
 		'sec-fetch-dest': 'document',
 		'sec-fetch-mode': 'navigate',
@@ -49,9 +52,15 @@ export default class ImageSearchClient {
 
 	// The page's fetch of i.js.
 	private static readonly SEARCH_HEADERS: http.OutgoingHttpHeaders = {
-		...ImageSearchClient.BROWSER_HEADERS,
+		host: 'duckduckgo.com',
+		'user-agent': ImageSearchClient.USER_AGENT,
 		accept: '*/*',
+		'accept-language': 'en-US,en;q=0.9',
+		'accept-encoding': 'gzip, deflate, br',
 		referer: 'https://duckduckgo.com/',
+		dnt: '1',
+		'sec-gpc': '1',
+		connection: 'keep-alive',
 		'sec-fetch-dest': 'empty',
 		'sec-fetch-mode': 'cors',
 		'sec-fetch-site': 'same-origin'
