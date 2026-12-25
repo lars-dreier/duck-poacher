@@ -3,7 +3,7 @@ title: "DuckDuckGo Search Protocol"
 description: "Reference for DuckDuckGo's undocumented search protocol as observed from browsers: the results page, the vqd token and its rotation, image search (i.js), web search (d.js), pagination, safe search, region, bot detection and browser request profiles, each claim labelled with its evidence and how to re-check it."
 category: "reference"
 tags: ["ddg", "protocol", "vqd", "i.js", "d.js", "safe-search", "pagination", "bot-challenge", "headers"]
-last_updated: "2026-12-25T11:16:02Z"
+last_updated: "2026-12-25T11:27:04Z"
 related_docs: ["architecture.md", "testing.md"]
 ---
 
@@ -150,9 +150,10 @@ Both tab variants work for both search types: the `d.js` URL from the images pag
 signature: the browser appends `vqd`, `jsa`, `jsa_hash`, `dp`, `journey_id` and an experiment flag to it, otherwise
 unchanged, with the same values for every page.
 
-`next` keeps the request's `q`, `l`, `f` and `p`. `p` is `-1` under Off and `1` under Moderate and Strict in every
-recorded browser response **[observed 2026-11-10 and 2026-11-12]**; `f=,,,,,` and `f=,size:Large,,,,` came back
-unchanged **[observed 2026-11-13 with this package's Node client]**. `next` with only the vqd appended, without challenge
+`next` keeps the request's `q`, `l`, `f` and `p`. `p` is `-1` under Off and `1` under Moderate and Strict
+**[observed 2026-11-10 and 2026-11-12 in every recorded browser response; 2026-12-25 with this package's Node client,
+as asserted by the live safe search specs]**; `f=,,,,,` and `f=,size:Large,,,,` came back unchanged
+**[observed 2026-11-13 with this package's Node client]**. `next` with only the vqd appended, without challenge
 values, returned page 2 **[observed 2026-12-05 with this package's Node client]**.
 
 Re-check: scroll the images tab and compare consecutive `i.js` requests.
@@ -293,14 +294,15 @@ block.
 
 ## Browser Request Profiles
 
-Firefox 160 on macOS, HTTP/2, headers in sending order **[observed 2026-11-12]**. HTTP/2 sends header names in lower
+Firefox 162 on macOS, HTTP/2, headers in sending order **[observed 2026-12-25; Firefox 160 on 2026-11-12 sent the
+same order and values apart from its version and `i.js` `Priority: u=4`]**. HTTP/2 sends header names in lower
 case; `Connection` and `TE` are listed as the developer tools report them. A client imitating Firefox should track the
 current release.
 
 | Header | Results page | `i.js` | `d.js` |
 |---|---|---|---|
 | `Host` | `duckduckgo.com` | `duckduckgo.com` | `links.duckduckgo.com` |
-| `User-Agent` | `Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:160.0) Gecko/20100101 Firefox/160.0` | same | same |
+| `User-Agent` | `Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0` | same | same |
 | `Accept` | `text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8` | `*/*` | `*/*` |
 | `Accept-Language` | `en-US,en;q=0.9` (plus the user's other languages) | same | same |
 | `Accept-Encoding` | `gzip, deflate, br, zstd` | same | same |
@@ -313,7 +315,7 @@ current release.
 | `Sec-Fetch-Mode` | `navigate` | `cors` | `no-cors` |
 | `Sec-Fetch-Site` | `none` when typed, `same-origin` from DDG | `same-origin` | `same-site` |
 | `Sec-Fetch-User` | `?1` | — | — |
-| `Priority` | `u=0, i` | `u=4` | `u=1` on the first page; absent on pages from `n` |
+| `Priority` | `u=0, i` | — | `u=1` on the first page; absent on pages from `n` |
 | `TE` | `trailers` on some requests | same | same |
 
 ## Open Questions

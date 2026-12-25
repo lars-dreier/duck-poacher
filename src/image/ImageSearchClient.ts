@@ -27,7 +27,7 @@ export default class ImageSearchClient {
 	];
 
 	private static readonly USER_AGENT: string =
-		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0';
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0';
 
 	// The header sets below are Firefox on macOS as captured from the browser, in its sending order. host and connection
 	// are set explicitly, because Node would otherwise append them after the given headers. accept-encoding omits zstd
