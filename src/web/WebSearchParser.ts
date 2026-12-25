@@ -1,18 +1,27 @@
+import SearchResponse from '../common/SearchResponse.ts';
+import UnreadableResponseError from '../common/UnreadableResponseError.ts';
 import WebSearchResult from './WebSearchResult.ts';
 
 /**
- * Parses a `d.js` response into `WebSearchResult`s. The results are an array literal embedded in a
- * `DDG.pageLayout.load('d', [...])` call, found by its marker and a string-aware bracket scan. Entries without a
- * title or URL are skipped; a missing marker or unbalanced array throws.
+ * Parses a `d.js` response into `WebSearchResult`s and DDG's relative next-page URL. The results are an array literal
+ * embedded in a `DDG.pageLayout.load('d', [...])` call, found by its marker and a string-aware bracket scan. Entries
+ * without a title or URL are skipped; a missing marker or unbalanced array throws an `UnreadableResponseError` that
+ * keeps the body.
  */
 export default class WebSearchParser {
 	private static readonly RESULTS_MARKER: string = "DDG.pageLayout.load('d',";
 
-	public parse(responseText: string): WebSearchResult[] {
+	public parse(responseText: string): SearchResponse<WebSearchResult> {
 		const entries: IDdgWebResult[] = this.extractResults(responseText);
 		const searchResults: WebSearchResult[] = [];
+		let nextUrl: string | undefined;
 
 		for (const entry of entries) {
+			// Read before the result filter: `n` comes on a standalone entry or on the last result.
+			if (entry.n != null && entry.n !== '') {
+				nextUrl = entry.n;
+			}
+
 			if (entry.t == null || entry.u == null) {
 				continue;
 			}
@@ -26,14 +35,14 @@ export default class WebSearchParser {
 			);
 		}
 
-		return searchResults;
+		return new SearchResponse(searchResults, nextUrl);
 	}
 
 	private extractResults(responseText: string): IDdgWebResult[] {
 		const markerIndex: number = responseText.indexOf(WebSearchParser.RESULTS_MARKER);
 
 		if (markerIndex < 0) {
-			throw new Error('Unable to read results from DuckDuckGo response.');
+			throw new UnreadableResponseError(responseText);
 		}
 
 		const arrayStart: number = responseText.indexOf('[', markerIndex);
@@ -76,7 +85,7 @@ export default class WebSearchParser {
 			}
 		}
 
-		throw new Error('Unable to read results from DuckDuckGo response.');
+		throw new UnreadableResponseError(text);
 	}
 }
 
@@ -84,5 +93,6 @@ interface IDdgWebResult {
 	t?: string;
 	u?: string;
 	a?: string;
+	// Relative URL of the next page's d.js, with its own signature.
 	n?: string;
 }

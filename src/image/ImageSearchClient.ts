@@ -4,14 +4,16 @@ import BotChallengeError from '../common/BotChallengeError.ts';
 import type DdgHttpClient from '../common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from '../common/DdgSearchOptions.ts';
 import GlobalSearchOptions from '../common/GlobalSearchOptions.ts';
+import SearchResponse from '../common/SearchResponse.ts';
 import type { DdgImageSearchOptions } from './DdgImageSearchOptions.ts';
 import type ImageSearchParser from './ImageSearchParser.ts';
 import type ImageSearchResult from './ImageSearchResult.ts';
 
 /**
  * Talks to DuckDuckGo's image endpoint: scrapes a per-query `vqd` token from the search page, then fetches `i.js`
- * with the token, the positional `f` filter string and the safe search level. A 403 from `i.js` is DDG blocking the
- * client, so it is reported as a `BotChallengeError` like a `challenge` body.
+ * with the token, the positional `f` filter string and the safe search level. Further pages follow DDG's `next` URL
+ * with the same vqd. A 403 or 202 from `i.js` is DDG blocking the client, so it is reported as a `BotChallengeError`
+ * like a `challenge` body.
  */
 export default class ImageSearchClient {
 	// Order is important
@@ -24,20 +26,23 @@ export default class ImageSearchClient {
 		'license'
 	];
 
-	// Firefox on macOS, as captured from the browser. accept-encoding omits zstd because HttpResponseReader cannot
-	// decode it.
-	private static readonly BROWSER_HEADERS: http.OutgoingHttpHeaders = {
-		dnt: '1',
-		'sec-gpc': '1',
-		'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0',
-		'accept-language': 'en-US,en;q=0.9',
-		'accept-encoding': 'gzip, deflate, br'
-	};
+	private static readonly USER_AGENT: string =
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0';
+
+	// The header sets below are Firefox on macOS as captured from the browser, in its sending order. host and connection
+	// are set explicitly, because Node would otherwise append them after the given headers. accept-encoding omits zstd
+	// because HttpResponseReader cannot decode it.
 
 	// A top-level page load.
 	private static readonly TOKEN_HEADERS: http.OutgoingHttpHeaders = {
-		...ImageSearchClient.BROWSER_HEADERS,
+		host: 'duckduckgo.com',
+		'user-agent': ImageSearchClient.USER_AGENT,
 		accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+		'accept-language': 'en-US,en;q=0.9',
+		'accept-encoding': 'gzip, deflate, br',
+		dnt: '1',
+		'sec-gpc': '1',
+		connection: 'keep-alive',
 		'upgrade-insecure-requests': '1',
 		'sec-fetch-dest': 'document',
 		'sec-fetch-mode': 'navigate',
@@ -47,9 +52,15 @@ export default class ImageSearchClient {
 
 	// The page's fetch of i.js.
 	private static readonly SEARCH_HEADERS: http.OutgoingHttpHeaders = {
-		...ImageSearchClient.BROWSER_HEADERS,
+		host: 'duckduckgo.com',
+		'user-agent': ImageSearchClient.USER_AGENT,
 		accept: '*/*',
+		'accept-language': 'en-US,en;q=0.9',
+		'accept-encoding': 'gzip, deflate, br',
 		referer: 'https://duckduckgo.com/',
+		dnt: '1',
+		'sec-gpc': '1',
+		connection: 'keep-alive',
 		'sec-fetch-dest': 'empty',
 		'sec-fetch-mode': 'cors',
 		'sec-fetch-site': 'same-origin'
@@ -60,6 +71,8 @@ export default class ImageSearchClient {
 	private static readonly FORBIDDEN_STATUS: number = 403;
 
 	private static readonly FORBIDDEN_REASON: string = 'forbidden';
+
+	private static readonly ACCEPTED_STATUS: number = 202;
 
 	public constructor(
 		private readonly _parser: ImageSearchParser,
@@ -94,19 +107,41 @@ export default class ImageSearchClient {
 		query: string,
 		token: string,
 		options?: DdgImageSearchOptions,
-	): Promise<ImageSearchResult[]> {
+	): Promise<SearchResponse<ImageSearchResult>> {
 		const searchOptions: DdgImageSearchOptions = options ?? {};
 		const url: string = this.createSearchUrl(
 			query,
 			token,
 			searchOptions
 		);
-		const responseText: string = await this.fetchResults(url, searchOptions);
 
-		return this._parser.parse(responseText);
+		return this.fetchPage(
+			url,
+			token,
+			searchOptions
+		);
 	}
 
-	// DDG blocks i.js either with a `challenge` body or with a plain-text 403; callers get the same error for both.
+	// Fetches one i.js page. `options` must be the ones of the search's first page: they set the safe search cookie,
+	// which DDG does not carry in `next`.
+	public async fetchPage(
+		url: string,
+		token: string,
+		options: DdgImageSearchOptions,
+	): Promise<SearchResponse<ImageSearchResult>> {
+		const responseText: string = await this.fetchResults(url, options);
+		const response: SearchResponse<ImageSearchResult> = this._parser.parse(responseText);
+		const nextUrl: string | undefined = this.createNextPageUrl(
+			response.nextUrl,
+			url,
+			token
+		);
+
+		return new SearchResponse(response.results, nextUrl);
+	}
+
+	// DDG blocks i.js with a `challenge` body (HTTP 200), a plain-text 403, or the same `challenge` body with HTTP 202;
+	// callers get the same error for all three. DdgHttpClient rejects the 202, so its category is read from the error.
 	private async fetchResults(url: string, options: DdgImageSearchOptions): Promise<string> {
 		try {
 			return await this._httpClient.get(
@@ -118,6 +153,12 @@ export default class ImageSearchClient {
 		catch (error: unknown) {
 			if (error instanceof HttpError && error.statusCode === ImageSearchClient.FORBIDDEN_STATUS) {
 				throw new BotChallengeError(ImageSearchClient.FORBIDDEN_REASON, { cause: error });
+			}
+
+			if (error instanceof HttpError && error.statusCode === ImageSearchClient.ACCEPTED_STATUS) {
+				const reason: string = this._parser.readChallengeReason(error.body?.toString() ?? '');
+
+				throw new BotChallengeError(reason, { cause: error });
 			}
 
 			throw error;
@@ -135,6 +176,18 @@ export default class ImageSearchClient {
 		params.append('p', new GlobalSearchOptions(options).safeSearchParam);
 
 		return `https://duckduckgo.com/i.js?${params.toString()}`;
+	}
+
+	// DDG's `next` is relative to the i.js URL and omits the vqd; the browser appends the same vqd to every page.
+	private createNextPageUrl(next: string | undefined, pageUrl: string, token: string): string | undefined {
+		if (next == null) {
+			return undefined;
+		}
+
+		const url = new URL(next, pageUrl);
+		url.searchParams.set('vqd', token);
+
+		return url.toString();
 	}
 
 	private createImageSearchOptionsHeader(options: DdgImageSearchOptions): string {

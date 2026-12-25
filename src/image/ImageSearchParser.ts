@@ -1,19 +1,23 @@
 import BotChallengeError from '../common/BotChallengeError.ts';
+import SearchResponse from '../common/SearchResponse.ts';
 import ImageSearchResult from './ImageSearchResult.ts';
 
 /**
- * Parses an `i.js` JSON body into `ImageSearchResult`s.
+ * Parses an `i.js` JSON body into `ImageSearchResult`s and DDG's relative next-page URL.
  */
 export default class ImageSearchParser {
+	private static readonly UNKNOWN_REASON: string = 'unknown';
+
 	/**
+	 * @returns The results and DDG's relative next-page URL (`undefined` when DDG sent none).
 	 * @throws `BotChallengeError` if DuckDuckGo sent a bot challenge in place of results. Also throws if the body is
 	 * not JSON or lacks `results`.
 	 */
-	public parse(responseText: string): ImageSearchResult[] {
+	public parse(responseText: string): SearchResponse<ImageSearchResult> {
 		const response: IDdgResponse = JSON.parse(responseText) as IDdgResponse;
 
 		if (response.challenge != null) {
-			throw new BotChallengeError(response.challenge.cc ?? 'unknown');
+			throw new BotChallengeError(response.challenge.cc ?? ImageSearchParser.UNKNOWN_REASON);
 		}
 
 		const parsedResults: IDdgResult[] = response.results;
@@ -23,12 +27,32 @@ export default class ImageSearchParser {
 			searchResults.push(new ImageSearchResult(result.thumbnail, result.image));
 		}
 
-		return searchResults;
+		const nextUrl: string | undefined = response.next == null || response.next === '' ? undefined : response.next;
+
+		return new SearchResponse(searchResults, nextUrl);
+	}
+
+	/**
+	 * Reads DDG's challenge category from a body that came with a blocking status rather than results.
+	 *
+	 * @returns The challenge's `cc`, or `unknown` if the body is not JSON or carries no category.
+	 */
+	public readChallengeReason(responseText: string): string {
+		try {
+			const response: IDdgResponse | null = JSON.parse(responseText) as IDdgResponse | null;
+
+			return response?.challenge?.cc ?? ImageSearchParser.UNKNOWN_REASON;
+		}
+		catch {
+			return ImageSearchParser.UNKNOWN_REASON;
+		}
 	}
 }
 
 interface IDdgResponse {
 	results: IDdgResult[];
+	// Relative URL of the next page, without vqd; absent when DDG has no further page.
+	next?: string;
 	// Sent in place of `results` when DDG suspects a bot.
 	challenge?: IDdgChallenge;
 }

@@ -1,11 +1,14 @@
 import DdgHttpClient from './common/DdgHttpClient.ts';
 import type { DdgSearchOptions } from './common/DdgSearchOptions.ts';
+import type SearchResponse from './common/SearchResponse.ts';
 import type { DdgImageSearchOptions } from './image/DdgImageSearchOptions.ts';
 import ImageSearchClient from './image/ImageSearchClient.ts';
+import type ImageSearchPage from './image/ImageSearchPage.ts';
 import ImageSearchParser from './image/ImageSearchParser.ts';
 import type ImageSearchResult from './image/ImageSearchResult.ts';
 import ImageSearchSession from './image/ImageSearchSession.ts';
 import WebSearchClient from './web/WebSearchClient.ts';
+import WebSearchPage from './web/WebSearchPage.ts';
 import WebSearchParser from './web/WebSearchParser.ts';
 import type WebSearchResult from './web/WebSearchResult.ts';
 
@@ -14,7 +17,9 @@ import type WebSearchResult from './web/WebSearchResult.ts';
  *
  * Stateless across calls: each search mints a fresh per-request token before
  * running, so a single call makes two live HTTP requests. To run several image searches for one query on a single
- * token, use `createImageSearchSession`. The library's composition root: it builds the clients and their dependencies.
+ * token, use `createImageSearchSession`. To page through image results, use `imageSearchPage`: it returns the first
+ * page, whose `fetchNextPage` fetches the next one. Web results are limited to the first page. The library's
+ * composition root: it builds the clients and their dependencies.
  */
 export default class DuckDuckGo {
 	private readonly _imageSearch: ImageSearchClient = new ImageSearchClient(
@@ -42,6 +47,26 @@ export default class DuckDuckGo {
 		const session: ImageSearchSession = await this.createImageSearchSession(query);
 
 		return session.search(options);
+	}
+
+	/**
+	 * Runs an image search and returns its first page.
+	 *
+	 * `fetchNextPage` on the page fetches further pages on the same token, filters and safe search level, one request
+	 * each.
+	 *
+	 * @param query - The search term.
+	 * @param options - Optional filters (size, color, type, layout, ...) and safe search level
+	 * (DDG's moderate default when omitted), fixed for all pages of this search.
+	 * @returns The first page.
+	 * @throws `BotChallengeError` if DuckDuckGo answers with a bot challenge or rejects the search with HTTP 403
+	 * (`reason` `forbidden`). Also throws if the `vqd` token cannot be scraped from the response, or if the search
+	 * response body cannot be parsed. HTTP errors are propagated.
+	 */
+	public async imageSearchPage(query: string, options?: DdgImageSearchOptions): Promise<ImageSearchPage> {
+		const session: ImageSearchSession = await this.createImageSearchSession(query);
+
+		return session.searchPage(options);
 	}
 
 	/**
@@ -74,12 +99,27 @@ export default class DuckDuckGo {
 	 * @param query - The search term.
 	 * @param options - Optional safe search level (DDG's moderate default when omitted).
 	 * @returns The parsed web results.
-	 * @throws If the signed search URL cannot be scraped from the response, or
-	 * if the search response body cannot be parsed. HTTP errors are propagated.
+	 * @throws `BotChallengeError` (`reason` `browser-check`) if DuckDuckGo answers the search with its browser check.
+	 * Also throws if the signed search URL cannot be scraped from the response, or if the search response body cannot
+	 * be parsed. HTTP errors are propagated.
 	 */
 	public async webSearch(query: string, options?: DdgSearchOptions): Promise<WebSearchResult[]> {
-		const searchUrl: string = await this._webSearch.generateToken(query, options);
+		const page: WebSearchPage = await this.webSearchPage(query, options);
 
-		return this._webSearch.webSearch(query, searchUrl);
+		return page.results;
+	}
+
+	// Web paging is kept but not public: DDG answers every d.js page after the first with its `jsa` browser check
+	// (HTTP 202) for this client, so `fetchNextPage` would always throw `BotChallengeError('browser-check')`. Make it
+	// public again, and export `WebSearchPage`, once page 2 can be fetched.
+	private async webSearchPage(query: string, options?: DdgSearchOptions): Promise<WebSearchPage> {
+		const searchUrl: string = await this._webSearch.generateToken(query, options);
+		const response: SearchResponse<WebSearchResult> = await this._webSearch.webSearch(searchUrl);
+
+		return new WebSearchPage(
+			this._webSearch,
+			response.results,
+			response.nextUrl
+		);
 	}
 }
