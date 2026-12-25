@@ -1,5 +1,6 @@
 import BotChallengeError from '../common/BotChallengeError.ts';
 import SearchResponse from '../common/SearchResponse.ts';
+import UnreadableResponseError from '../common/UnreadableResponseError.ts';
 import ImageSearchResult from './ImageSearchResult.ts';
 
 /**
@@ -10,14 +11,18 @@ export default class ImageSearchParser {
 
 	/**
 	 * @returns The results and DDG's relative next-page URL (`undefined` when DDG sent none).
-	 * @throws `BotChallengeError` if DuckDuckGo sent a bot challenge in place of results. Also throws if the body is
-	 * not JSON or lacks `results`.
+	 * @throws `BotChallengeError` if DuckDuckGo sent a bot challenge in place of results. `UnreadableResponseError` if
+	 * the body is not a JSON object with a `results` array.
 	 */
 	public parse(responseText: string): SearchResponse<ImageSearchResult> {
-		const response: IDdgResponse = JSON.parse(responseText) as IDdgResponse;
+		const response: IDdgResponse | null = this.readJson(responseText);
 
-		if (response.challenge != null) {
+		if (response?.challenge != null) {
 			throw new BotChallengeError(response.challenge.cc ?? ImageSearchParser.UNKNOWN_REASON);
+		}
+
+		if (response == null || !Array.isArray(response.results)) {
+			throw new UnreadableResponseError(responseText);
 		}
 
 		const parsedResults: IDdgResult[] = response.results;
@@ -45,6 +50,15 @@ export default class ImageSearchParser {
 		}
 		catch {
 			return ImageSearchParser.UNKNOWN_REASON;
+		}
+	}
+
+	private readJson(responseText: string): IDdgResponse | null {
+		try {
+			return JSON.parse(responseText) as IDdgResponse | null;
+		}
+		catch {
+			throw new UnreadableResponseError(responseText);
 		}
 	}
 }
