@@ -3,7 +3,7 @@ title: "DuckDuckGo Search Protocol"
 description: "Reference for DuckDuckGo's undocumented search protocol as observed from browsers: the results page, the vqd token and its rotation, image search (i.js), web search (d.js), pagination, safe search, region, bot detection and browser request profiles, each claim labelled with its evidence and how to re-check it."
 category: "reference"
 tags: ["ddg", "protocol", "vqd", "i.js", "d.js", "safe-search", "pagination", "bot-challenge", "headers"]
-last_updated: "2026-11-12T18:03:30Z"
+last_updated: "2026-12-24T15:00:20Z"
 related_docs: ["architecture.md", "testing.md"]
 ---
 
@@ -34,9 +34,9 @@ publishes none of this and changes it without notice, so every claim carries a l
 - **[observed]**: seen consistently, but not tested in isolation.
 - **[unknown]**: open; listed again under [Open Questions](#open-questions).
 
-All observations come from Firefox 159/160 and Safari 27.2 browser sessions on macOS between 2026-11-10 and
-2026-11-12, from Germany and through a Turkish VPN. Times are UTC. **Re-check** lines say how to confirm a claim in a
-browser: open the developer tools' network tab, then search.
+Unless a label names another client, observations come from Firefox 159/160 and Safari 27.2 browser sessions on macOS
+between 2026-11-10 and 2026-11-12, from Germany and through a Turkish VPN. Times are UTC. **Re-check** lines say how to
+confirm a claim in a browser: open the developer tools' network tab, then search.
 
 ## Overview
 
@@ -144,8 +144,11 @@ Both tab variants work for both search types: the `d.js` URL from the images pag
 **Pagination** **[observed 2026-11-12]**
 
 `next` is a relative URL with `s` advanced by 100 (`100`, `200`, `300`) and `u=bing`. It carries no vqd and no
-signature: the browser appends the same vqd and `__sc__` values for every page, so a client can build page URLs itself.
-**Unknown:** whether `next` keeps `f` when filters are set.
+signature: the browser appends the same vqd and `__sc__` values for every page.
+
+`next` keeps the request's `q`, `l`, `f` and Moderate's `p=1`; `f=,,,,,` and `f=,size:Large,,,,` both came back
+unchanged **[observed 2026-11-13 with this package's Node client]**. `next` with only the vqd appended, without challenge
+values, returned page 2 **[observed 2026-12-05 with this package's Node client]**.
 
 Re-check: scroll the images tab and compare consecutive `i.js` requests.
 
@@ -183,12 +186,16 @@ JavaScript that calls `DDG.pageLayout.load('d', [ … ])` with an array of resul
 | `u` | URL |
 | `a` | snippet, HTML with `<b>` highlights |
 | `d`, `i`, `sn`, `c` | display URL, host, site name, canonical URL |
-| `n` | on the last entry only: the next page's `d.js` URL, relative, with its own `dp` |
+| `n` | after the last result: the next page's `d.js` URL, relative, with its own `dp`; on the last result in browsers, on a standalone `{"n": …}` entry in the Node client's 2026-12-24 response |
 
 **Pagination** **[observed 2026-11-12]**
 
 Follow `n`. Offsets are uneven (`0`, `10`, `25`, `40`) and every page has a new `dp`, so pages must be fetched in
 order. **Unknown:** how long a `d.js` URL stays valid.
+
+From the Node client, page 1's `n` had `s=10`, an added empty `p=`, the same `vqd` and `ex`, and no telemetry or
+experiment flags; fetching it returned a browser check instead of results ([Bot Detection](#bot-detection))
+**[observed 2026-12-17 and 2026-12-24 with this package's Node client]**.
 
 ## Safe Search
 
@@ -228,7 +235,7 @@ An obfuscated page script computes an answer from them (`jsa`, base64 `{"v":1,"h
 `jsa`, `jsa_hash` (= `h`) and `dp` (= `d`) with every `i.js` request, reusing one page's values across all
 `i.js` pages until the next page load. `__sc__` changes with every page load. `d.js` requests carry no challenge values.
 
-**Blocks** **[observed by 2026-11-09 with this package's Node client; 2026-11-11 with curl]**
+**Blocks** **[observed by 2026-11-09 with this package's Node client; 2026-11-11 with curl; 2026-12-17 and 2026-12-24 with the Node client]**
 
 Clients that send no challenge values are tolerated for a burst of `i.js` requests, then blocked, usually for some
 time. A block takes one of these forms:
@@ -239,10 +246,12 @@ time. A block takes one of these forms:
 | plain-text body, HTTP 403 | Node client |
 | same `challenge` JSON with HTTP 202, `cc: "sre"`, for every request including a fresh vqd | curl through a proxy |
 | `d.js` HTTP 202 with an obfuscated `window.execDeep` script instead of results | curl through a proxy |
+| `d.js` HTTP 202 for page 2 (the `n` URL) while page 1 returned results: an obfuscated `jsa` browser check (version 2: hashed browser-API probes plus timing) that re-requests the page via `DDG.deep.initialize('/d.js?…&dp=<new>&jsa_hash=…&jsa=…')` | Node client, from a fresh state, 2026-12-17 and 2026-12-24 |
 
-The curl rows come from a client that differs from browsers in protocol, TLS stack and headers; they show that
-`d.js` can be gated too, not that it is for other clients. **Unknown:** whether results-page requests count towards a
-block.
+The curl rows come from a client that differs from browsers in protocol, TLS stack and headers. The Node client got
+the `d.js` page-2 check on both runs, 43 ms and 10 s after page 1, so rapid paging is not the trigger. **Unknown:**
+whether browsers get that check; whether it depends on IP reputation; whether results-page requests count towards an
+`i.js` block.
 
 ## Browser Request Profiles
 
@@ -275,7 +284,9 @@ current release.
 |---|---|
 | Does `i.js` accept the previous hour's vqd? | Send one `i.js` request with a vqd from the previous UTC hour, from a non-browser client |
 | Does the `vqd` field in an `i.js` response change after a rotation? | Page through image results across a full UTC hour |
-| Does `i.js` `next` keep `f` when filters are set? | Page a filtered image search |
+| Does `i.js` `next` carry `p=-1` under safe search Off? | Page an image search with safe search Off |
+| What marks the last page: `next` absent or empty on `i.js`, `n` absent on `d.js`? Does an empty `i.js` page still carry `next`? | Page a query with few results to its end |
 | How long does a `d.js` URL stay valid? | Fetch a scraped `d.js` URL again after increasing delays |
+| Do browsers get the `d.js` page-2 browser check, and does it depend on IP reputation? | Page web results in a browser and check page 2's `d.js` status; compare non-browser runs from different IPs |
 | Do results-page requests count towards a block? | Compare block onset with and without extra page loads between `i.js` requests |
 | Exact rotation instant | Load a query every few seconds around a full UTC hour |

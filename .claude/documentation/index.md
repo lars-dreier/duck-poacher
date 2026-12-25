@@ -2,16 +2,16 @@
 
 ## [architecture.md](architecture.md)
 
-How the package implements the protocol: the `DuckDuckGo` composition root over `ImageSearchClient`, `ImageSearchSession` (token reuse), `WebSearchClient` and `DdgHttpClient`, the token→search→parse flow, filter encoding, safe search handling, parsers, what DDG changes would break, and error handling.
+How the package implements the protocol: the `DuckDuckGo` composition root, clients, `ImageSearchSession`, `DdgHttpClient`, the token→search→parse flow, pagination (`SearchResponse`, `ImageSearchPage`, private `WebSearchPage`), filter encoding, safe search, parsers, what DDG changes would break, and the error table.
 
 **Use when:**
 
-- Changing image or web search behavior, request headers, option encoding, safe search, or response parsing
-- Deciding what a failure throws or where an error comes from
+- Changing image or web search behavior, paging, request headers, option encoding, safe search, or response parsing
+- Deciding what a failure throws (`BotChallengeError`, `UnreadableResponseError`, `HttpError`) or where it comes from
 
 ## [code-style.md](code-style.md)
 
-How code is written: naming, files and classes, member order, access modifiers, dependency injection, types, const-object enums, imports, formatting and comments, with markers for what lint and dprint enforce.
+How code is written: naming, files and classes, error classes, member order, access modifiers, dependency injection, types, const-object enums, imports, formatting and comments, with markers for what lint and dprint enforce.
 
 **Use when:**
 
@@ -21,11 +21,11 @@ How code is written: naming, files and classes, member order, access modifiers, 
 
 ## [ddg-protocol.md](ddg-protocol.md)
 
-DuckDuckGo's undocumented search protocol as observed from browsers: the vqd token and its hourly rotation, the results page, `i.js` and `d.js` parameters and responses, pagination, safe search, region, bot detection, browser header profiles and open questions, each claim labelled with its evidence.
+DuckDuckGo's undocumented search protocol as observed from browsers and this package's client: the vqd token and its hourly rotation, the results page, `i.js` and `d.js` parameters, responses and pagination, safe search, region, bot detection (incl. the `d.js` page-2 browser check), browser header profiles and open questions, each claim labelled with its evidence.
 
 **Use when:**
 
-- Debugging DuckDuckGo protocol quirks (vqd token, signed `d.js` URL, bot challenges) or a broken scraper
+- Debugging DuckDuckGo protocol quirks (vqd token, signed `d.js` URL, next-page URLs, bot challenges) or a broken scraper
 - Deciding what can be reused, cached or built client-side (tokens, page URLs, safe search values)
 - Matching request headers to a real browser, or planning a new browser recording
 
@@ -40,7 +40,7 @@ How to build, type-check and publish: required Node version, dual tsconfig setup
 
 ## [overview.md](overview.md)
 
-What duck-poacher is: its stack, the public API surface (`DuckDuckGo`, `ImageSearchSession`, `BotChallengeError`, result classes, option types and values), runnable usage examples, and the project layout.
+What duck-poacher is: its stack, the public API surface (`DuckDuckGo`, `ImageSearchSession`, `ImageSearchPage`, `BotChallengeError`, result classes, option types and values), runnable usage examples including image pagination, and the project layout.
 
 **Use when:**
 
@@ -50,9 +50,9 @@ What duck-poacher is: its stack, the public API surface (`DuckDuckGo`, `ImageSea
 
 ## [testing.md](testing.md)
 
-How the test suite is structured and run: the node:test runner via tsx, the live `DuckDuckGo`/`ImageSearchClient`/`WebSearchClient` specs, the offline parser, value-object, error and options specs, shared fixtures, and conventions.
+How the test suite is structured and run: the node:test runner via tsx, the live specs (and the skipped web-paging spec), offline client, page, parser, value-object and error specs, the `DdgHttpClient` test doubles and loopback server, shared fixtures, and conventions.
 
 **Use when:**
 
 - Writing or running tests, or diagnosing a failing live-API spec
-- Adding a fixture or deciding what to assert against DDG's drifting responses
+- Adding a fixture or test double, or deciding what to assert against DDG's drifting responses
